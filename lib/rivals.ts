@@ -199,6 +199,8 @@ export interface RivalSquad {
   totalPoints: number;
   /** Element ids of the eleven that actually played (multiplier > 0). */
   xi: number[];
+  projectionXi?: number[];
+  temporary?: boolean;
   captainId: number | null;
   isMe: boolean;
 }
@@ -303,6 +305,10 @@ export async function fetchRivalSquads(
         const picks = await getEntryPicks(entry.entry, lastFinishedEvent);
         const xi = picks.picks.filter((p) => p.multiplier > 0).map((p) => p.element);
         if (xi.length === 0) return null;
+        const temporary=picks.active_chip==="freehit";
+        const base=temporary&&lastFinishedEvent>1?await getEntryPicks(entry.entry,lastFinishedEvent-1):picks;
+        if(base.active_chip==="freehit"||base.picks.length!==15)return null;
+        const projectionXi=base.picks.filter(p=>p.position<=11).map(p=>p.element);
         const captain = picks.picks.find((p) => p.is_captain)?.element ?? null;
         return {
           entry: entry.entry,
@@ -311,6 +317,7 @@ export async function fetchRivalSquads(
           rank: entry.rank,
           totalPoints: entry.total,
           xi,
+          projectionXi,temporary,
           captainId: captain,
           isMe: entry.entry === myEntryId,
         };
@@ -732,3 +739,4 @@ export function simulateLeague(
     posture: buildPosture(meOutlook, rivals, gameweeksRemaining),
   };
 }
+

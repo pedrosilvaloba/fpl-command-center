@@ -1,3 +1,4 @@
+import RecoveryPanel from "@/components/RecoveryPanel";
 import WeeklyAudit from "@/components/WeeklyAudit";
 import {Suspense} from "react";
 import WeeklyAgent from "@/components/WeeklyAgent";
@@ -644,7 +645,7 @@ export default async function Home({
       myTeamIdNum
     );
     publicSquads = squads;
-    outlook = simulateLeague(squads, scored, {
+    outlook = simulateLeague(squads.map(s=>s.temporary?{...s,xi:s.projectionXi??[],captainId:null}:s), scored, {
       currentEvent: fromEvent,
       squadsFromEvent: lastPublishedEvent,
     });
@@ -1158,6 +1159,7 @@ export default async function Home({
               </div>
             )}
           </ActionHero>
+          {teamId===Number(DEFAULT_TEAM_ID) && squadState.available && advisedPlan && <RecoveryPanel squads={publicSquads} xi={advisedPlan.xi} event={fromEvent} pool={scored} watched={[...ownedScored,...advisedPlan.squad]} now={nowMs}/>}
           {teamId===Number(DEFAULT_TEAM_ID) && upcomingEvent?.id===fromEvent &&
             advisedPlan?.feasible && transferAdvice.hold && squadState.available &&
             !keepIds.length && !includeIds.length && !sp.perfil && !getFplDataHealth().degraded &&
