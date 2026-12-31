@@ -352,3 +352,7 @@ export async function publishedComparison(){
  await db.set(scorecard,report,{ex:year,nx:true});
  return report;
 }
+
+// Reuse the frozen archive and the same settlement and control machinery.
+export {archivePress,prepare,options,same,ids,field,verify,key as compareKey,summary};
+export type {Stored,Context,Option,Vote,Menu,Press,Format,State,Score,Audit,Archive};

@@ -1,4 +1,4 @@
-import {compareFreePlans,assessPlan,adjudicate,reprice,type Proof} from "@/lib/decisionGate";
+import {compareFreePlans,assessPlan,legal,reprice,type Proof} from "@/lib/decisionGate";
 import {decisionMargin,type TransferPlan as WeeklyPlan} from "@/lib/transferplan";
 import {recentRoles} from "@/lib/recentRoles";
 import CompareNow from "@/components/CompareNow";
@@ -832,12 +832,11 @@ export default async function Home({
     trocas:r.best?.plan.moves.map(m=>m.out.element.web_name+" → "+m.in.element.web_name)??null,
     ...r.best?.report}))??[];
   const deferral=planDeferral(scored,squadState,{...baseline,recommended:original},transferPlanOpts);
-  const review=(p:WeeklyPlan,chip:string|undefined,updates:ScoredPlayer[],proof:Proof[],reason:string)=>{
+  const review=(p:WeeklyPlan,chip:string|undefined,updates:ScoredPlayer[],proof:Proof[])=>{
     if(!wait||!original)throw Error("Sem plantel de referência");
     const ids=new Set(proof.map(x=>x.id));
     const updated=new Map(scored.map(x=>[x.element.id,x]));
     for(const x of updates)if(ids.has(x.element.id))updated.set(x.element.id,x);
-    const prices=new Map(scored.map(x=>[x.element.id,x]));
     const h=reprice(wait,updated);
     const ref=reprice(original,updated);
     const offer=reprice(p,updated);
@@ -847,14 +846,22 @@ export default async function Home({
     if(offer.moves.length)offer.requiredEdge=Math.max(offer.requiredEdge,
       offer.key==="wildcard"?baseline.wildcard?.requiredGain??Infinity:
       decisionMargin(offer.key,offer.confidence,fromEvent-1,offer.moves.length));
-    const raw=reprice(p,prices);
     const challenger=evaluate(offer,h,chip);
     const model=evaluate(ref,h);
-    const rawOffer=evaluate(raw,wait,chip),rawBase=evaluate(original,wait);
-    const rawDelta=(rawOffer.utility??rawOffer.score)-(rawBase.utility??rawBase.score);
-    const outcome=adjudicate(ref,offer,model,challenger,proof,rawDelta,reason);
     if(challenger.scenario){offer.requiredEdge=challenger.scenario.margin;offer.netGainVsHold=challenger.gain;}
-    return {...outcome,model,challenger,plan:offer,hold:h};
+    // A mathematical preference is not a veto. Only executable, priced
+    // alternatives enter the anonymised comparison. Paid hits stay guarded.
+    const finite=[challenger.today,challenger.score,challenger.gain,offer.netGainVsHold,offer.requiredEdge,
+      ...offer.xi.map(x=>x.expectedPointsNext)].every(Number.isFinite);
+    const safe=finite&&legal(offer,h,squadState.freeTransfers)&&!offer.unguarded&&
+      (offer.key==="wildcard")===(challenger.chip==="wildcard")&&
+      (!offer.hitCost||challenger.ok)&&!(challenger.chip==="freehit"&&offer.moves.length)&&
+      (!chip||chip==="auto"||chip==="esperar"||squadState.chips.some(x=>x.name===chip&&x.remaining>0));
+    const sameRoster=offer.squad.every(p=>ref.squad.some(x=>x.element.id===p.element.id));
+    const delta=sameRoster?challenger.today-model.today+terms(offer,chip).edge-terms(ref).edge:
+      (challenger.utility??challenger.score)-(model.utility??model.score);
+    return {safe,reason:safe?"":challenger.reason||"A proposta não cumpre as regras de plantel ou de chips.",
+      delta,model,challenger,reference:ref,plan:offer,hold:h};
   };
   const eligible=standardView && upcomingEvent?.id===fromEvent && squadState.available &&
     original?.feasible && !getFplDataHealth().degraded;
@@ -1133,7 +1140,7 @@ export default async function Home({
           .filter(p => Number.isFinite(p.expectedPointsNext))
           .slice().sort((a,b) => b.expectedPointsNext - a.expectedPointsNext ||
             a.element.id - b.element.id)[0]?.element.id ?? null,
-        modelVersion:"weekly-risk-19",predictedXi: advisedPlan?.xiNextPoints ?? xiExpected,
+        modelVersion:"weekly-duel-1",predictedXi: advisedPlan?.xiNextPoints ?? xiExpected,
         teamId,
         holdBaseline: transferAdvice.hold
           ? {
@@ -1266,13 +1273,13 @@ export default async function Home({
               {baseline.hold&&advisedPlan.moves.length>0&&<p>Onze vs. manter · {(advisedPlan.xiNextPoints-(decision?.checkedHold??baseline.hold).xiNextPoints-advisedPlan.hitCost).toFixed(1)} pts nesta jornada, sem capitão ou chip.</p>}
               {riskText&&!temporary&&<p className="mt-2 text-[#fbe594]">{riskText}</p>}
               {advisedPlan.moves.length>2&&<details><summary>Ver as {advisedPlan.moves.length} trocas</summary>{advisedPlan.moves.map(m=><p key={m.out.element.id}>{m.out.element.web_name} → {m.in.element.web_name}</p>)}</details>}
-              {selected&&gateReport&&<p className="mt-1 text-xs">IA · {gateReport.delta>0?"+":""}{gateReport.delta.toFixed(2)} pts ponderados face ao modelo · {gateReport.source}</p>}
+              {selected&&gateReport&&<p className="mt-1 text-xs">Árbitro · {gateReport.reason}</p>}
               {eligible&&!selected&&!temporary&&<p className="mt-1 text-xs">{gateReport?.reason??decision?.status??"IA indisponível"}</p>}
               {finalCheck&&<details className="mt-2 text-xs"><summary>Auditoria da decisão</summary>
                 {preflight&&!preflight.ok&&proposed&&proposed.moves.length>0&&<p>Plano inicial · {preflight.gain.toFixed(1)} pts líquidos em cinco jornadas. Com menos 20% de rendimento dos reforços e recuperação dos minutos de quem sai · {preflight.downside.toFixed(1)} pts.</p>}
                 <p>Face a manter · {finalCheck.score.toFixed(1)} pts em cinco jornadas, incluindo a braçadeira desta jornada, penalizações e o valor líquido do chip.</p>
                 {advisedPlan.moves.length>0&&<p>Trocas sem braçadeira nem chip · {finalCheck.gain.toFixed(1)} pts líquidos. Se quem entra render menos 20% e quem sai recuperar minutos · {finalCheck.downside.toFixed(1)} pts.</p>}
-                {gateReport&&!selected&&<p>A IA pode alterar o plano com justificação e vantagem ponderada de 0,25 pts. Num empate técnico até 0,25 pts, um sinal individual verificado pode decidir.</p>}
+                {gateReport&&!selected&&<p>O analista escolhe sem conhecer a decisão matemática. Um segundo agente compara as propostas anónimas. Verificamos orçamento, formação, chips e penalizações antes de aplicar a escolha.</p>}
               </details>}
             </div>}
           </ActionHero>

@@ -206,3 +206,5 @@ import {EMPTY_SQUAD_STATE} from "../lib/squadstate";
  assert.deepEqual(exactFreeCandidates(pool.slice(0,15),state).slice(1),[null,null,null]);
  console.log("Exact 0/1/2/3 transfer menus passed");
 }
+
+import "./duel.test";
