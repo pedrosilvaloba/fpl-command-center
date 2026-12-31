@@ -27,7 +27,7 @@ export async function veteranReport(event:number){
     checked++;
     if(!good)continue;
     qualified++;
-    if(!tracked.includes(id))await db.sadd(pool,String(id));
+    if(db&&!tracked.includes(id))await db.sadd(pool,String(id));
     const week=await getEntryPicks(id,event);
     if(week.active_chip==="freehit"){exclusions++;continue}
     if(week.picks.length!==15)continue;
