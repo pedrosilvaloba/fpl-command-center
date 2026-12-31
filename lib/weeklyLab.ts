@@ -6,7 +6,7 @@ import type {Choice} from "./agentChoice";
 export type Context={hold:Plan;pool:P[];state:SquadState;event:number;tilt:number;consensus:Record<string,number>};
 export function variant(p:Plan,style:number,force=0){
  const {xi,bench}=formation(p.squad,style,force);
- return {...p,xi,bench,xiNextPoints:rnd(total(xi,xp)),xiWindowPoints:rnd(total(xi,x=>x.expectedPoints))};
+ return {...p,xi,bench,netGainVsHold:rnd(p.netGainVsHold+total(xi,x=>x.expectedPoints)-p.xiWindowPoints),xiNextPoints:rnd(total(xi,xp)),xiWindowPoints:rnd(total(xi,x=>x.expectedPoints))};
 }
 export function propose(c:Context,out:number,incoming:number){
  const {hold,pool,state,event}=c;

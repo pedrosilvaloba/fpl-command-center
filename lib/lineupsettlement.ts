@@ -8,6 +8,7 @@ export interface SimulatedPlayer {
   position: 1 | 2 | 3 | 4;
   minutes: number;
   points: number;
+  card?: boolean;
 }
 
 export interface SimulatedLineup {
@@ -45,7 +46,9 @@ export function simulateLineup(input: {
       !Number.isFinite(p.points) || p.minutes < 0)) return invalid("Estatísticas de minutos/pontos indisponíveis");
   const byId = new Map(all.map((p) => [p!.id, p!] as const));
   const position = (id: number) => byId.get(id)!.position;
-  const played = (id: number) => byId.get(id)!.minutes > 0;
+  if ((captain!=null&&!xi.includes(captain))||(vice!=null&&!xi.includes(vice))||(captain!=null&&captain===vice))return invalid("Capitão e vice têm de ser titulares distintos");
+  const minutes = (id:number)=>byId.get(id)!.minutes>0;
+  const played=(id:number)=>minutes(id)||(byId.get(id)!.card??byId.get(id)!.points<0);
   const active = [...xi];
   const formation = (ids: number[]) => {
     const counts = { 1: 0, 2: 0, 3: 0, 4: 0 };
@@ -85,8 +88,8 @@ export function simulateLineup(input: {
     }
   }
 
-  const captainUsed = captain && played(captain)
-    ? captain : vice && played(vice) ? vice : null;
+  const captainUsed = captain && minutes(captain)
+    ? captain : vice && minutes(vice) ? vice : null;
   // A reserve substituted in for a player who did not appear remains eligible
   // for captaincy only if the FPL vice logic picks them and they played.
   let points = active.reduce((s, id) => s + byId.get(id)!.points, 0);
@@ -101,3 +104,4 @@ export function simulateLineup(input: {
   return { points, captainUsed, subs, counted: active, reliable: true,
     reason: "Simulação após o jogo; sujeita a regras e dados oficiais dos chips" };
 }
+

@@ -48,7 +48,7 @@ async function context(g:number){
  const by=new Map(pool.map(x=>[id(x),x]));
  const real=p.picks.map(x=>by.get(x.element)!).sort((a,b)=>id(a)-id(b));
  const players=new Map<number,SimulatedPlayer>();
- for(const [k,m,pts] of live)if(by.has(k))players.set(k,{id:k,minutes:m,points:pts,position:by.get(k)!.element.element_type as SimulatedPlayer["position"]});
+ for(const [k,m,pts] of live)if(by.has(k))players.set(k,{id:k,minutes:m,card:!!(values.get(k)?.yellow_cards||values.get(k)?.red_cards)||(!m&&pts<0),points:pts,position:by.get(k)!.element.element_type as SimulatedPlayer["position"]});
  const actual=h.current.find(x=>x.event===g)!;
  const cost=actual.event_transfers_cost;
  const check=sum(p.picks.map(x=>x.multiplier*players.get(x.element)!.points))-cost;

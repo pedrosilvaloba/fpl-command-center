@@ -31,6 +31,7 @@ import { computeMomentum, momentumReason } from "./momentum";
 import { recentMinutesVariant, type RecentMinutesSnapshot } from "./recentminutes";
 
 export interface ScoredPlayer {
+  goalEnvironmentNext?:number;
   element: FplElement;
   team: FplTeam;
   positionShort: string;
@@ -615,6 +616,7 @@ export function buildScoredPlayers(
       ownershipPct,
       formNum,
       fixtureAvgDifficulty,
+      goalEnvironmentNext:nextWindow.avgGoalsFor,
       nextOpponents,
       expectedGoalsFor: Math.round(expectedGoalsFor * 100) / 100,
       cleanSheetProbability: Math.round(cleanSheetProbability * 1000) / 1000,
@@ -1125,3 +1127,4 @@ export function findDifferentials(
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
 }
+

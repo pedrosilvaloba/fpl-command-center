@@ -89,7 +89,7 @@ export function projectPlayer(
   fromEvent: number
 ): number {
   const base = Number.isFinite(p.expectedPointsNext) ? p.expectedPointsNext : 0;
-  if (base <= 0) return 0;
+
   const all = expectations.get(p.team?.id ?? -1) ?? [];
   const here = all.filter((f) => f.event === event);
   if (here.length === 0) return 0; // jornada em branco para a equipa dele
@@ -100,8 +100,12 @@ export function projectPlayer(
   // A referência é o jogo mais próximo que a equipa tem, que é aquele sobre
   // o qual `expectedPointsNext` foi calculado.
   const reference = all.filter(f => f.event === fromEvent);
-  // No valid reference in a blank week: do not invent a later forecast.
-  if (!reference.length) return 0;
+  if (!reference.length) {
+    const run=all.filter(f=>f.event!=null&&f.event>fromEvent&&f.event<fromEvent+5);
+    const weight=(fs:typeof all)=>fs.reduce((n,f)=>n+fixtureIndex(p.element.element_type,f),0);
+    return p.expectedPoints>0&&weight(run)>0?p.expectedPoints*weight(here)/weight(run):0;
+  }
+  if(base<=0)return 0;
   const refIndex = Math.max(0.15, reference.reduce(
     (sum, f) => sum + fixtureIndex(p.element.element_type, f), 0));
 

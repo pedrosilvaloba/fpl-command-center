@@ -1,6 +1,6 @@
 import {permanent,remainingThisHalf} from "./permanent";
 import type { FplBootstrap, FplEntry, FplEntryHistoryEntry } from "./types";
-import { getEntry, getEntryHistory, getEntryPicks } from "./fpl-client";
+import { getEntry, getEntryTransfers, getEntryHistory, getEntryPicks } from "./fpl-client";
 
 /**
  * The real state of a running team — the thing every recommendation in this
@@ -446,7 +446,7 @@ export async function loadSquadState(
   }
 
   const ownedIds = picks.picks.map((p) => p.element);
-  const { bankM, squadValueM, totalBudgetM } = deriveBudget(
+  const { bankM, squadValueM } = deriveBudget(
     sourceEvent===lastFinishedEvent?entry.last_deadline_value:picks.entry_history.value,
     sourceEvent===lastFinishedEvent?entry.last_deadline_bank:picks.entry_history.bank
   );
@@ -467,6 +467,20 @@ export async function loadSquadState(
     wasViceCaptain: p.is_vice_captain,
   }));
 
+  const transfers=await getEntryTransfers(teamId).catch(()=>null);
+  const temporary=new Set(history.chips.filter(x=>x.name==="freehit").map(x=>x.event));
+  const purchases=new Map<number,number>();
+  for(const t of [...(transfers??[])].reverse().sort((a,b)=>a.event-b.event)){
+    if(t.event>sourceEvent||temporary.has(t.event))continue;
+    const cost=Number((t as {element_in_cost?:number}).element_in_cost);
+    purchases.delete(t.element_out);
+    if(cost>0)purchases.set(t.element_in,cost);
+  }
+  for(const p of owned){
+    const paid=purchases.get(p.elementId);
+    if(paid)p.sellingPriceM=sellingPrice(Math.round(10*p.priceM),paid)/10;
+  }
+  const value=Math.round(owned.reduce((n,p)=>n+p.sellingPriceM,0)*10)/10;
   const ft = reconstructFreeTransfers(
     history.current ?? [],
     history.chips ?? [],
@@ -479,10 +493,10 @@ export async function loadSquadState(
     fromEvent: sourceEvent,
     owned,
     bankM,
-    squadValueM,
-    totalBudgetM,
-    sellingPriceIsEstimated: selling.estimated,
-    sellingPriceNote: selling.note,
+    squadValueM:value,
+    totalBudgetM:Math.round((bankM+value)*10)/10,
+    sellingPriceIsEstimated:true,
+    sellingPriceNote:"Compras permanentes identificadas em "+owned.filter(x=>purchases.has(x.elementId)).length+"/15. Confirma os preços e movimentos privados na FPL.",
     freeTransfers: ft.freeTransfers,
     freeTransfersNote: ft.note,
     chips: summariseChips(history.chips).map(c=>({...c,
@@ -493,3 +507,5 @@ export async function loadSquadState(
   };
 }
 
+
+export function sellingPrice(current:number,paid:number){return current-Math.ceil(Math.max(0,current-paid)/2)}

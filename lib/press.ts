@@ -4,7 +4,7 @@ import type {ScoredPlayer} from "./recommend";
 
 const clean=(s:string)=>s.replace(/<[^>]*>/g," ").replace(/&#(?:8217|039);|&apos;/g,"'").replace(/&amp;/g,"&").replace(/&[^; ]{1,10};/g," ").replace(/\s+/g," ").trim();
 const normal=(s:string)=>s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ");
-type Signal={name:string;status:string;source:string;url:string;at:string;context:string};
+type Signal={id?:number;club?:string;name:string;status:string;source:string;url:string;at:string;context:string};
 export function extractPress(html:string,article:EditorialFinding,players:ScoredPlayer[]){
  const found:Signal[]=[];
  const namesSeen=new Map<string,number>();
@@ -14,16 +14,16 @@ export function extractPress(html:string,article:EditorialFinding,players:Scored
  for(const p of players){
    const names=[p.element.web_name,p.element.second_name].filter(Boolean).map(normal).filter(n=>n.length>=4&&namesSeen.get(n)===1);
    const full=normal([p.element.first_name,p.element.second_name].join(" "));if(full.length>7)names.push(full);
-   const paragraphs=paras.map((sentence,index)=>({sentence,index})).sort((a,b)=>
+   const paragraphs=paras.flatMap(v=>v.split(/[.!?;]|,?\s+(?:but|while|whereas|however|and|although|whilst)\s+|,\s+/i)).map((sentence,index)=>({sentence,index})).sort((a,b)=>
      Number(/rotation|press conference|manager|said|explained/i.test(b.sentence))-Number(/rotation|press conference|manager|said|explained/i.test(a.sentence)));
-   for(const {sentence,index} of paragraphs){
+   for(const {sentence} of paragraphs){
      if(!names.some(n=>(" "+normal(sentence)+" ").includes(" "+n+" ")))continue;
      const status=/ruled out|will miss|will not play|won't play|not available|unavailable|suspended/i.test(sentence)?"Possível baixa"
        :/doubt|assess|late test|wait and see|not sure|struggl|injur|fitness|knock/i.test(sentence)?"Disponibilidade por confirmar"
        :/rotation|rotate|minutes|rested|start|bench/i.test(sentence)?"Atenção aos minutos"
        :/back in training|available|recovered|fit again/i.test(sentence)?"Possível regresso":null;
      if(!status)continue;
-     found.push({name:p.element.web_name,status,source:article.source,url:article.url,at:article.publishedAt,context:paras.slice(index,index+2).join(" ").slice(0,600)});
+     found.push({id:p.element.id,club:p.team?.short_name,name:p.element.web_name,status,source:article.source,url:article.url,at:article.publishedAt,context:sentence.trim().slice(0,600)});
      break;
    }
  }
@@ -50,7 +50,7 @@ export async function press(articles:EditorialFinding[],players:ScoredPlayer[],n
   /team news|injur|press conference|fitness|fpl notes|live updates|early team|champions league|europa league|fa cup|carabao|rotation|suspended|team update/i.test(a.title))
   .sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt)).slice(0,9);
  const reports=await Promise.all(relevant.map(async a=>{
-   const key="fpl:press:v3:"+a.url;
+   const key="fpl:press:v4:"+a.url;
    try{
     const cached=await db.get<Signal[]>(key);
     if(cached)return cached;
@@ -59,7 +59,7 @@ export async function press(articles:EditorialFinding[],players:ScoredPlayer[],n
     for(const p of players){
       const name=p.element.web_name;
       if(name.length<5||results.some(r=>r.name===name)||!(" "+normal(a.title)+" ").includes(" "+normal(name)+" "))continue;
-      results.push({name,status:"Referência no título · verificar contexto",source:a.source,url:a.url,at:a.publishedAt,context:"Só título, sem confirmação individual: "+a.title});
+      results.push({id:p.element.id,club:p.team?.short_name,name,status:"Referência no título · verificar contexto",source:a.source,url:a.url,at:a.publishedAt,context:"Só título, sem confirmação individual: "+a.title});
     }
     await db.set(key,results,{ex:html?1800:600});
     return results;
