@@ -1,3 +1,4 @@
+import {projectPlayer} from "@/lib/chipschedule";
 import {explore,resolve,risk,type Context,type Request} from "@/lib/weeklyLab";
 import {min,id,rnd} from "@/lib/strategy26";
 import type {SquadState} from "@/lib/squadstate";
@@ -17,7 +18,7 @@ import type {ScoredPlayer} from "@/lib/recommend";
 import {timeSlot,validBrief} from "@/lib/weeklyPolicy";
 
 type Input={
- state:SquadState;odds:boolean;event:number; deadline:string; now:number; plan:TransferPlan; hold:TransferPlan;
+ expectations:Parameters<typeof projectPlayer>[2];state:SquadState;odds:boolean;event:number; deadline:string; now:number; plan:TransferPlan; hold:TransferPlan;
  captain?:ScoredPlayer; vice?:ScoredPlayer; elite:EliteSnapshot|null; rivals:RivalSquad[];
  news:ExternalResearchReport|null; history:DecisionHistory; free:number; deferral:DeferredPlan|null;
  pool:ScoredPlayer[]; previous:number; alternatives:TransferPlan[];
@@ -34,13 +35,15 @@ async function generate(input:Input, data:object, count:number, signature:string
   const end=Date.parse(input.deadline);
   const slot=timeSlot(input.now,end);
   if(!redis||!slot||process.env.VERCEL_ENV!=="production")return "Serviço indisponível";
-  const key="weekly:lead:v4:"+input.deadline+":"+slot;
+  const key="weekly:lead:v5:"+input.deadline+":"+slot;
   const cached=await redis.get<Result>(key);
   if(cached?.signature===signature)return cached;
   const disabled="weekly:openai:blocked";
   if(await redis.get(disabled))return "IA por ativar · dados do modelo";
   const token=process.env.OPENAI_API_KEY;
   if(!token)return "IA por ativar · dados do modelo";
+  const quota="weekly:quota:"+new Date(input.now).toISOString().slice(0,10);
+  if(Number(await redis.get(quota))>=20)return "Limite diário atingido · modelo até à renovação UTC";
   if(!await redis.set(key+":lock",1,{nx:true,ex:55})){
     for(const delay of [1700,3200,5000]){
       await new Promise(resolve=>setTimeout(resolve,delay));
@@ -49,10 +52,8 @@ async function generate(input:Input, data:object, count:number, signature:string
     }
     return "Análise em curso. Atualiza em breve";
   }
-  const quota="weekly:quota:"+new Date(input.now).toISOString().slice(0,10);
-  const calls=await redis.incr(quota);
-  if(calls===1)await redis.expire(quota,172800);
-  if(calls>20)return "Limite diário atingido";
+  const ok=await redis.eval("local v=tonumber(redis.call('GET',KEYS[1]) or 0); if v>=20 then return 0 end; redis.call('INCR',KEYS[1]);redis.call('EXPIRE',KEYS[1],172800);return 1",[quota],[]);
+  if(!ok){await redis.del(key+":lock");return "Limite diário atingido · modelo até à renovação UTC";}
   const response=await fetch("https://api.openai.com/v1/chat/completions",{
     method:"POST",cache:"no-store",signal:AbortSignal.timeout(40000),
     headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
@@ -143,7 +144,10 @@ export default async function decideWeekly(i:Input){
     const age=now-Date.parse(a.publishedAt);
     return age>=0&&age<72*3600000&&/^https:\/\//.test(a.url);
   }).slice(0,24);
+  const forecast3=(plan:TransferPlan)=>plan.xi.reduce((n,p)=>n+[0,1,2].filter(j=>j+i.event<=38).reduce((a,j)=>a+projectPlayer(p,i.event+j,i.expectations,i.event),0),0);
+  const mid=(p:TransferPlan)=>rnd(forecast3(p)-forecast3(hold)-p.hitCost);
   const options=candidates.map(p=>({
+    ganho3J:mid(p),
     trocas:p.moves.map(m=>[name(m.out),name(m.in)]),onze:p.xi.map(x=>name(x)),banco:p.bench.map(x=>name(x)),
     ganhoAgoraSemCap:round(p.xiNextPoints-hold.xiNextPoints-p.hitCost),ganhoModelo5J:p.netGainVsHold,
     margem5J:round(p.requiredEdge),saldoM:p.bankAfterM,custoHit:p.hitCost,
@@ -168,7 +172,7 @@ export default async function decideWeekly(i:Input){
     amostra:{jornada:previous,elite:elite?.managers??0,liga:rivals.length},
     historicoModeloVsUtilizador:{jornadas:i.history.settled,pontos:i.history.totalDiff},
     players,titulos:articles.map((a,n)=>[n+1,a.source,a.publishedAt,a.title.slice(0,170)])};
-  const signature=JSON.stringify([tilt,data.amostraTop10k,veterans?.histories,adiar,options,context,data.referenciaMotor,i.free,players.map(p=>[p.nome,p.estado,p.aviso,p.min]),articles.map(a=>a.url)]);
+  const signature=JSON.stringify(data);
   const result=await generate(i,data,articles.length,signature,choices,lab).catch(()=>"IA indisponível · dados do modelo");
   const answer=typeof result==="string"?null:result.brief;
   const chosen=choices.find(c=>c.id===answer?.choice);
@@ -199,7 +203,7 @@ export default async function decideWeekly(i:Input){
     {answer&&selected&&<>
       <p className="text-xs text-text-muted">Motor · {base.moves.length?base.moves.map(m=>m.out.element.web_name+" → "+m.in.element.web_name).join(", "):"Manter"} · C {name(i.captain)} · V {name(i.vice)}</p>
       <p>{answer.reason}</p>
-      {plan.moves.length>0&&<p className="text-xs">Onze face a manter · 1 J {gain} · 3 J ≈ {rnd(gain+(plan.xiWindowPoints-hold.xiWindowPoints-plan.hitCost-gain)/2)} · 5 J {rnd(plan.xiWindowPoints-hold.xiWindowPoints-plan.hitCost)} pts. Estimativa intermédia por interpolação. Sem capitão.</p>}
+      {plan.moves.length>0&&<p className="text-xs">Onze face a manter · 1 J {gain} · 3 J {mid(plan)} · 5 J {rnd(plan.xiWindowPoints-hold.xiWindowPoints-plan.hitCost)} pts. Calendário previsto, sem capitão.</p>}
       {adiar&&<p className="text-xs text-text-muted">Se esperares, terás até {adiar.livres} transferências livres. A simulação de adiar vale {adiar.ganhoAjustado5J} pts, dos quais {adiar.incluiBonusTeorico} são um bónus teórico por ter mais informação. Sem esse bónus, vale {adiar.semBonus} pts.</p>}
       <details><summary className="cursor-pointer">Comparar os {options.length} planos avaliados</summary>
         {options.map((o,n)=><p key={n} className="my-2 text-xs">

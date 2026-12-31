@@ -775,7 +775,7 @@ export default async function Home({
   const originalCaptain=original?.captain;
   const originalVice=original?.viceCaptain?.element.id===originalCaptain?.element.id?original?.captain:original?.viceCaptain;
   const decision=eligible&&original&&baseline.hold&&upcomingEvent?await decideWeekly({
-    state:squadState,odds:!!oddsMatches?.length,event:fromEvent,now:nowMs,deadline:upcomingEvent.deadline_time,plan:original,
+    expectations:expectationsByTeamForDisplay,state:squadState,odds:!!oddsMatches?.length,event:fromEvent,now:nowMs,deadline:upcomingEvent.deadline_time,plan:original,
     hold:baseline.hold,alternatives:[...baseline.plans,...(baseline.smallerPlans??[])],
     captain:originalCaptain,vice:originalVice,elite,rivals:publicSquads,news:externalResearch,
     history:decisionHistory,free:squadState.freeTransfers,deferral,pool:scored,previous:lastPublishedEvent

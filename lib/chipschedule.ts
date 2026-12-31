@@ -82,7 +82,7 @@ export interface EventProjection {
   captainName: string | null;
 }
 
-function projectPlayer(
+export function projectPlayer(
   p: ScoredPlayer,
   event: number,
   expectations: Map<number, FixtureExpectation[]>,
@@ -172,3 +172,4 @@ export function bestFutureEvent(
   if (future.length === 0) return null;
   return future.reduce((b, c) => (pick(c) > pick(b) ? c : b), future[0]);
 }
+
