@@ -73,3 +73,24 @@ export const topSample=cache(async function topSample(event:number){
  const data=summariseElite(event,picks);
  await db.set(key,data,{ex:21600});return data;
 });
+
+// Stratify across the first 1000 ranks. Compare only published permanent squads.
+export const firstThousand=cache(async function firstThousand(event:number){
+ const db=getRedis();if(!db||event<1||process.env.VERCEL_ENV!=="production")return null;
+ const key="top1k26:"+event;
+ const cached=await db.get<ElitePick[]>(key);if(cached)return cached;
+ if(!await db.set(key+":lock",1,{nx:true,ex:120}))return null;
+ const picks:ElitePick[]=[],seen=new Set<number>();
+ await Promise.all([0,1,2,3,4].map(async b=>{
+ const table=await getLeagueStandings(314,1+b*4+event%4).catch(()=>null);
+ for(const x of (table?.standings.results??[]).slice(0,4)){
+ if(x.rank<1||x.rank>1000||seen.has(x.entry))continue;
+ seen.add(x.entry);
+ const w=await getEntryPicks(x.entry,event).catch(()=>null);
+ if(!w||w.active_chip==="freehit"||w.picks.length!==15)continue;
+ picks.push({picks:w.picks.map(p=>p.element),captain:w.picks.find(p=>p.is_captain)?.element??null});
+ }
+ }));
+ if(picks.length)await db.set(key,picks,{ex:21600});
+ return picks;
+});

@@ -17,7 +17,7 @@ export async function GET(req:Request){
  const r=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(8500)});
  const s=await r.text();
  const part=s.slice(s.indexOf(n?'class="lineup is-soccer':'class="team-news-item'));
- return [parseXI(s,n,pool,fx,Date.now()).map(x=>[x.team,Object.keys(x.notes).length]),part.slice(0,1200).replace(/\s+/g," "),part.match(/.{0,30}(?:Next Match|lineup__abbr|lineup__list|lineup__player|<h2|<h3|Last updated).{0,60}/gi)?.slice(0,6)];
+ return [parseXI(s,n,pool,fx,Date.now()).map(x=>[x.team,Object.keys(x.notes).length]),[fx.map(x=>[x.team_h,x.team_a]),bb.teams.map(x=>[x.id,x.short_name,x.name]),part.split('class="team-news-item"').slice(0,2).map(h=>[h.match(/class="player-name[^"]*"[^>]*>([^<]+)/gi)?.length,h.match(/photos\/players\/110x140\/(\d+)\.png/g)?.length,h.replace(/<[^>]+>/g," ").replace(/\s+/g," ").slice(0,280)])],part.match(/.{0,30}(?:Next Match|lineup__abbr|lineup__list|lineup__player|<h2|<h3|Last updated).{0,60}/gi)?.slice(0,6)];
  }).map(p=>p.catch(()=>null)));
  return Response.json({archive,sites});
 }

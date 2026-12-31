@@ -10,7 +10,7 @@ export function extractPress(html:string,article:EditorialFinding,players:Scored
  const namesSeen=new Map<string,number>();
  for(const p of players)for(const n of new Set([p.element.web_name,p.element.second_name].filter(Boolean).map(normal)))namesSeen.set(n,(namesSeen.get(n)??0)+1);
  const text=html.split(/<section[^>]*id=["']comments|<div[^>]*id=["']comments/i)[0].replace(/<(script|style|nav)\b[^>]*>[\s\S]*?<\/\1>/gi,"");
- const paras=Array.from(text.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi),m=>clean(m[1])).filter(p=>p.length>28).slice(0,160);
+ const paras=Array.from(text.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi),m=>clean(m[1])).filter(p=>p.length>28).slice(0,260);
  for(const p of players){
    const names=[p.element.web_name,p.element.second_name].filter(Boolean).map(normal).filter(n=>n.length>=4&&namesSeen.get(n)===1);
    const full=normal([p.element.first_name,p.element.second_name].join(" "));if(full.length>7)names.push(full);
@@ -25,7 +25,11 @@ export function extractPress(html:string,article:EditorialFinding,players:Scored
        :/rotation|rotate|minutes|rested|start|bench/i.test(sentence)?"Atenção aos minutos"
        :/back in training|available|recovered|fit again/i.test(sentence)?"Possível regresso":role?"Indício de alteração de função · confirmar na fonte":null;
      if(!status)continue;
-     found.push({id:p.element.id,club:p.team?.short_name,name:p.element.web_name,status,source:article.source,url:article.url,at:article.publishedAt,context:sentence.trim().slice(0,600)});
+     const para=paras.find(v=>v.includes(sentence));
+     const ix=para?paras.indexOf(para):-1;
+     const attribution=ix>0&&/said|manager|coach|conference|asked|speaking|confirmed/i.test(paras[ix-1])?paras[ix-1].slice(-180):"";
+     const context=[attribution,para?.slice(Math.max(0,para.indexOf(sentence)-100),para.indexOf(sentence)+360),ix>=0&&/said|asked|confirmed|explained/i.test(para??"")?paras[ix+1]?.slice(0,190):""].filter(Boolean).join(" ");
+     found.push({id:p.element.id,club:p.team?.short_name,name:p.element.web_name,status,source:article.source,url:article.url,at:article.publishedAt,context:(context||sentence).trim().slice(0,720)});
      break;
    }
  }
@@ -49,10 +53,10 @@ export async function press(articles:EditorialFinding[],players:ScoredPlayer[],n
  const db=getRedis();
  if(!db)return [];
  const relevant=articles.filter(a=>now-Date.parse(a.publishedAt)<72*3600000&&now>=Date.parse(a.publishedAt)&&
-  /team news|injur|press conference|fitness|fpl notes|live updates|early team|champions league|europa league|fa cup|carabao|rotation|suspended|team update/i.test(a.title))
-  .sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt)).slice(0,9);
+  /team news|injur|press conference|fitness|fpl notes|live updates|early team|champions league|europa league|fa cup|carabao|rotation|suspended|team update|predicted|line.up|starting xi|team previews|pressers|manager update/i.test(a.title))
+  .sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt)).slice(0,18);
  const reports=await Promise.all(relevant.map(async a=>{
-   const key="fpl:press:v6:"+a.url;
+   const key="fpl:press:v8:"+a.url;
    try{
     const cached=await db.get<Signal[]>(key);
     if(cached)return cached;
@@ -67,12 +71,5 @@ export async function press(articles:EditorialFinding[],players:ScoredPlayer[],n
     return results;
    }catch{return []}
  }));
- // Reviewed match notes are linked to a dated source and expire with it.
- const signals=reports.flat();
- const checked=relevant.find(a=>a.url==="https://www.fantasyfootballscout.co.uk/2026/12/31/fpl-notes-hill-injury-boost-tavernier-a-sub-kluivert-still-on-pens");
- if(checked&&now<Date.parse("2027-01-01T18:30:00Z")){
-   const context="Tavernier foi suplente. Marco Rose referiu a gestão da carga sem explicar o caso individual. Kluivert marcou o penálti. A titularidade de Tavernier na J19 continua por confirmar.";
-   return [{name:"Tavernier",status:context,context,source:checked.source,at:checked.publishedAt,url:checked.url},...signals.filter(s=>s.name!=="Tavernier")];
- }
- return signals;
+ return reports.flat();
 }

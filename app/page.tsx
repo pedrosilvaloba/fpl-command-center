@@ -786,6 +786,8 @@ export default async function Home({
   const originalCaptain=original?.captain;
   const originalVice=original?.viceCaptain?.element.id===originalCaptain?.element.id?original?.captain:original?.viceCaptain;
   const decision=eligible&&original&&baseline.hold&&upcomingEvent?await decideWeekly({
+    fixtures:fixtures.filter(f=>f.event===fromEvent),
+    wc:wc&&baseline.wildcard&&baseline.scenarios.some(x=>x.chip==="wildcard"&&x.available)&&wc.feasible&&wcSafe(fromEvent,wc.bankAfterM,baseline.wildcard.gain,wc.moves.length,baseline.hold.squad.filter(x=>min(x)<35).length)?{...wc,key:"wildcard"}:undefined,
     freeHitGain:baseline.scenarios.find(x=>x.chip==="freehit"&&x.available)?.gainNext,expectations:expectationsByTeamForDisplay,state:squadState,odds:!!oddsMatches?.length,event:fromEvent,now:nowMs,deadline:upcomingEvent.deadline_time,plan:original,
     hold:baseline.hold,alternatives:[...baseline.plans,...(baseline.smallerPlans??[])],
     captain:originalCaptain,vice:originalVice,elite,rivals:publicSquads,news:externalResearch,
