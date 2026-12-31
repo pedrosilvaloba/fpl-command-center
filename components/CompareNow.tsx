@@ -1,7 +1,7 @@
 import {compareMinutes} from "@/lib/decisionCheck";
 import type {TransferPlan} from "@/lib/transferplan";
 export default function CompareNow({plan,hold,chip}:{plan:TransferPlan;hold:TransferPlan;chip:string|null}){
- const rows=chip==="freehit"||chip==="wildcard"?[]:compareMinutes(plan,hold);
+ const rows=chip?[]:compareMinutes(plan,hold);
  return <section id="comparar" className="scroll-mt-32 rounded-xl border border-border p-3 text-sm">
  <h3 className="font-bold">Manter ou mudar · esta jornada</h3>
  <div className="my-3 grid gap-2 sm:grid-cols-2">{[hold,plan].map((p,i)=>{

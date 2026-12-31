@@ -214,6 +214,9 @@ export default function PitchView({
             <strong>{profile(selectedPlayer).role} · estimativa estatística</strong>
             <p>{selectedPlayer.element.minutes} min · {selectedPlayer.element.goals_scored} golos · {selectedPlayer.element.assists} assistências</p>
             <p>Por 90 min · xG {profile(selectedPlayer).xG90??"—"} · xA {profile(selectedPlayer).xA90??"—"}</p>
+            <p>Minutos recentes · {selectedPlayer.contextForm?.minutes.join(" → ")||"sem sequência validada"}</p>
+            {selectedPlayer.contextForm?.previous!=null&&<p>Época passada · {selectedPlayer.contextForm.previous.toFixed(2)} xG por 90 min</p>}
+            {!!selectedPlayer.contextForm?.absent.length&&<p>Baixas no clube · {selectedPlayer.contextForm.absent.join(", ")}. Rever distribuição de minutos e bolas paradas.</p>}
             <p>Principais fontes de pontos · {Object.entries({golos:selectedPlayer.breakdown.goals,assistências:selectedPlayer.breakdown.assists,"baliza inviolada":selectedPlayer.breakdown.cleanSheet,"ações defensivas":selectedPlayer.breakdown.defensiveContribution,defesas:selectedPlayer.breakdown.saves,bónus:selectedPlayer.breakdown.bonus}).filter(([,n])=>n>0).sort((a,b)=>b[1]-a[1]).slice(0,2).map(([k])=>k).join(" e ")||"sem dados"}</p>
             <p>{selectedPlayer.element.penalties_order===1?"Primeira opção em penáltis · ":""}{selectedPlayer.element.corners_and_indirect_freekicks_order===1?"Cantos e livres indiretos · ":""}Titularidade prevista {Math.round(100*(selectedPlayer.pStart??0))}%</p>
           </div>

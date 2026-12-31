@@ -1,7 +1,8 @@
 import ThirdResults from "./ThirdResults";
 import Study26 from "./Study26";
 import ReplayResults from "./ReplayResults";
-import {getEntryHistory} from "@/lib/fpl-client";
+import OfficialCheck from "./OfficialCheck";
+import {getEntryTransfers,getEntryPicks,getBootstrap,getEntryHistory} from "@/lib/fpl-client";
 import {DEFAULT_TEAM_ID} from "@/lib/constants";
 import type {DecisionHistory} from "@/lib/decisions";
 import type {FplEvent} from "@/lib/types";
@@ -19,7 +20,13 @@ export default async function SeasonComparison({history,events}:{history:Decisio
    return {gw:h.event,closed:e?.finished,real,recorded,chip:data.chips.find(c=>c.event===h.event)?.name};
  });
  const closed=rows.filter(r=>r.closed),paired=closed.filter(r=>r.recorded!=null);
- return <><ThirdResults/><details><summary>Arquivo · versões anteriores</summary><Study26/><ReplayResults/></details><section id="historico18" className="space-y-2 rounded-xl border border-border p-4 text-sm">
+ const team=Number(DEFAULT_TEAM_ID),last=data.current.at(-1)?.event;
+ const official=last?await Promise.all([getEntryPicks(team,last),getEntryTransfers(team),getBootstrap()]).then(([p,t,b])=>{
+  const name=(k?:number)=>b.elements.find(e=>e.id===k)?.web_name??"—";
+  return <OfficialCheck team={team} event={last} chip={p.active_chip??null} captain={name(p.picks.find(x=>x.is_captain)?.element)}
+   moves={t.filter(x=>x.event===last).map(x=>name(x.element_out)+" → "+name(x.element_in))}/>;
+ }).catch(()=>null):null;
+ return <><ThirdResults/>{official}<details><summary>Arquivo · versões anteriores</summary><Study26/><ReplayResults/></details><section id="historico18" className="space-y-2 rounded-xl border border-border p-4 text-sm">
  <strong>J1–18 · resultados e conselhos da época</strong>
  <p>{closed.length} jornadas fechadas · {closed.reduce((n,r)=>n+r.real,0)} pontos teus após penalizações.</p>
  <p>Nas {paired.length} jornadas com conselho verificado · Tu {paired.reduce((n,r)=>n+r.real,0)} · Modelo da época {paired.reduce((n,r)=>n+(r.recorded??0),0)}</p>

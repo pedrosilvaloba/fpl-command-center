@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { ScoredPlayer, TransferSuggestion } from "@/lib/recommend";
-import { suggestTransfers } from "@/lib/recommend";
-import { DEFAULT_TEAM_ID } from "@/lib/constants";
+import type { ScoredPlayer } from "@/lib/recommend";
+
+
 
 const STORAGE_KEY = "fpl_team_id";
 
@@ -72,29 +72,6 @@ function PlayerRow({
       <span className="font-mono tabular text-accent font-semibold">
         {scored.score.toFixed(1)}
       </span>
-    </div>
-  );
-}
-
-function TransferSuggestionRow({ s }: { s: TransferSuggestion }) {
-  return (
-    <div className="flex items-center justify-between gap-3 py-2 border-b border-border last:border-b-0 text-sm">
-      <div className="flex items-center gap-2">
-        <span className="text-danger line-through decoration-danger/70">
-          {s.out.element.web_name}
-        </span>
-        <span className="text-text-muted">→</span>
-        <span className="text-accent font-medium">{s.in.element.web_name}</span>
-      </div>
-      <div className="flex items-center gap-3 font-mono tabular text-xs text-text-muted">
-        <span>
-          {s.priceDeltaM > 0 ? "+" : ""}
-          {s.priceDeltaM.toFixed(1)}m
-        </span>
-        <span className="text-accent font-semibold">
-          +{s.scoreGain.toFixed(1)} pts
-        </span>
-      </div>
     </div>
   );
 }

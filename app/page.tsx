@@ -568,6 +568,11 @@ export default async function Home({
   const scored = experimentalRecentMinutes?dispersion.applied:dispersion.applied.map(p=>refine(p,fromEvent,
     verified?recentMinutes?.players[String(p.element.id)]?.minutes??[]:[],lastSeasonTable,fixtures,correction)).sort((a,b)=>b.expectedPoints-a.expectedPoints);
 
+  for(const p of scored){
+    const history=verified?recentMinutes?.players[String(p.element.id)]:null;
+    const mates=scored.filter(x=>x.team.id===p.team.id&&x.element.id!==p.element.id&&x.element.chance_of_playing_next_round===0&&x.element.minutes>=450);
+    p.contextForm={minutes:history?.minutes.slice(-5)??[],absent:mates.map(x=>x.element.web_name),previous:lastSeasonTable.get(p.element.id)?.xg90};
+  }
   // As opiniões externas entram AQUI, sobre um modelo já formado. O
   // resultado do cruzamento é guardado para o ecrã: a contagem de
   // concordâncias é tão importante como a de discordâncias, porque sem
@@ -1277,6 +1282,7 @@ export default async function Home({
           </div>
 
           </details>
+          {!temporary&&<details className="my-4 rounded-lg border border-border p-3"><summary>Plano detalhado, preços e alternativas</summary>
           <TransferPlanPanel
             advice={transferAdvice}
             state={squadState}
@@ -1290,12 +1296,15 @@ export default async function Home({
             }
           />
 
+          </details>}
+          <details className="my-3 rounded-lg border border-border p-3"><summary>Registar o que fiz</summary>
           <DecisionConfirmationPanel event={fromEvent} teamId={teamId}
             captain={decisionCaptain?.element.web_name ?? null}
             moves={(advisedPlan?.moves ?? []).map(
               m => m.out.element.web_name + " → " + m.in.element.web_name
             )} />
 
+          </details>
           {/* "E se eu usasse o chip X esta semana?" — o cenário de cada chip
               é sempre calculado, mesmo quando o modelo não o aconselha. */}
           <details className="mt-4 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-semibold">Referências da liga e calendário</summary>

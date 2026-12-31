@@ -7,8 +7,9 @@ export function compareMinutes(plan:TransferPlan,hold:TransferPlan){
   const group=hold.squad.map(o=>id(o)===id(p)?{...o,expectedMinutesNext:m,expectedPointsNext:predicted,pPlay:m/90*.5+.5}:o);
   const {xi,bench}=formation(group);
   const cap=leaders(xi)[0]?.captain;
-  const delta=total(plan.xi,xp)+(plan.captain?xp(plan.captain):0)-plan.hitCost-total(xi,xp)-(cap?xp(cap):0);
-  return {m,gain:rnd(delta),window:rnd(plan.netGainVsHold+hold.xiNextPoints-total(xi,xp)),cap:cap?.element.web_name,bench:bench.map(x=>x.element.web_name).join(", ")};
+  const alternative=hold.xiNextPoints+(total(xi,xp)-total(hold.xi,xp));
+  const delta=plan.xiNextPoints+(plan.captain?xp(plan.captain):0)-plan.hitCost-alternative-(cap?xp(cap):0);
+  return {m,gain:rnd(delta),window:rnd(plan.netGainVsHold+hold.xiNextPoints-alternative),cap:cap?.element.web_name,bench:bench.map(x=>x.element.web_name).join(", ")};
  };
  return plan.moves.filter(x=>min(x.out)<65&&min(x.out)>0).map(({out})=>{
   const rows=[...new Set([Math.round(min(out)),35,60,90])].sort((a,b)=>a-b).map(m=>test(out,m));
