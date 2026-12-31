@@ -111,6 +111,9 @@ export interface GameweekReview {
   hadStoredPredictions: boolean;
   predictedTotal: number;
   actualTotal: number;
+  officialTotal?: number;
+  missingPredictions?: number;
+  temporary?: boolean;
   delta: number;
   /** FPL's own average score for the gameweek, when published. */
   averageScore: number | null;
@@ -248,10 +251,14 @@ export async function reviewGameweek(
   const finished = event?.finished ?? false;
   const averageScore = event?.average_entry_score ?? null;
   const delta = Math.round((actualTotal - predictedTotal) * 10) / 10;
-  const hadStoredPredictions = predictedTotal > 0;
+  const missingPredictions=players.filter(p=>p.wasStarter&&p.predicted===null).length;
+  const hadStoredPredictions = predictedTotal > 0 && !missingPredictions;
+  const officialTotal=Number.isFinite(picks.entry_history?.points)?picks.entry_history.points-transferCost:undefined;
 
   let verdict: string;
-  if (!hadStoredPredictions) {
+  if(missingPredictions && predictedTotal>0){
+    verdict="Previsão incompleta. Faltam projeções para "+players.filter(p=>p.wasStarter&&p.predicted===null).map(p=>p.webName).join(", ")+". A diferença para o resultado fica por calcular.";
+  } else if (!hadStoredPredictions) {
     verdict = redis
       ? "Não havia previsões guardadas para esta jornada — a app só começa a guardá-las a partir do momento em que esta funcionalidade foi instalada. A partir da próxima, a comparação aparece aqui."
       : "Sem armazenamento persistente, não há forma de guardar as previsões antes do deadline, e comparar com os números de agora seria enganador: o modelo já mudou.";
@@ -272,7 +279,7 @@ export async function reviewGameweek(
     finished,
     hadStoredPredictions,
     predictedTotal: Math.round(predictedTotal * 10) / 10,
-    actualTotal,
+    actualTotal,officialTotal,missingPredictions,temporary:picks.active_chip==="freehit",
     delta,
     averageScore,
     players: players.sort((a, b) => {
@@ -286,3 +293,4 @@ export async function reviewGameweek(
     verdict,
   };
 }
+

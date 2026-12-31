@@ -44,11 +44,14 @@ export default function GameweekReviewPanel({ review }: { review: GameweekReview
 
   return (
     <div className="flex flex-col gap-5">
+      {review.temporary&&<p className="text-sm text-accent">Free Hit · este resultado pertence ao plantel temporário.</p>}
+      {review.officialTotal!==undefined&&review.officialTotal!==review.actualTotal&&
+        <p className="text-sm text-warn">Histórico FPL · {review.officialTotal} pts líquidos. A soma dos jogadores dá {review.actualTotal} pts. Os dados ainda não coincidem.</p>}
       {/* --- headline ------------------------------------------------------ */}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <div className="rounded-lg border border-border bg-surface-2 px-3 py-2">
           <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-text-muted">
-            Pontos reais
+            {review.finished?"Soma dos jogadores":"Pontos provisórios"}
           </p>
           <p className="mt-0.5 font-display text-2xl font-bold tracking-tight">
             {review.actualTotal}
@@ -129,17 +132,13 @@ export default function GameweekReviewPanel({ review }: { review: GameweekReview
             ) : (
               <>
                 A melhor escolha dentro do teu onze teria sido{" "}
-                <strong>{review.captain.best}</strong> ({review.captain.bestPoints} pts) — a
-                braçadeira custou-te{" "}
+                <strong>{review.captain.best}</strong> ({review.captain.bestPoints} pts). Diferença observada de{" "
                 <strong className="text-danger">{review.captain.cost} pontos</strong>.
               </>
             )}
           </p>
           <p className="mt-2 text-xs leading-relaxed text-text-muted">
-            A comparação é feita apenas dentro do onze que alinhaste, de
-            propósito. Lamentar um capitão que nunca tiveste não ensina nada;
-            perceber que tinhas o jogador certo em campo e puseste a braçadeira
-            noutro, ensina.
+            Esta comparação usa os resultados já conhecidos. Para avaliar a decisão antes do fecho, consulta o histórico de capitães.
           </p>
         </div>
       )}
@@ -211,3 +210,4 @@ export default function GameweekReviewPanel({ review }: { review: GameweekReview
     </div>
   );
 }
+
