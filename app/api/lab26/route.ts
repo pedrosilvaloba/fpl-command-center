@@ -1,3 +1,5 @@
+import {parseXI} from "@/lib/scout26";
+import {getFixtures,getBootstrap} from "@/lib/fpl-client";
 import {createHash} from "node:crypto";
 import {getRedis} from "@/lib/kv";
 import {source} from "@/lib/replayData";
@@ -9,10 +11,13 @@ export async function GET(req:Request){
  const db=getRedis()!;
  const {b}=await source();
  const archive=await Promise.all(b.events.slice(0,18).map(async e=>[e.id,...await Promise.all(["weekly:v6:"+e.deadline_time,"weekly:lead-freeze:"+e.deadline_time,"fpl:forward:snapshot:"+e.id,"top10ksample:26:"+(e.id-1),"fpl:consistent:26-27:"+(e.id-1)].map(k=>db.exists(k)))]));
- const sites=await Promise.all(["https://www.fantasyfootballscout.co.uk/team-news","https://www.rotowire.com/soccer/lineups.php"].map(async url=>{
+ const bb=await getBootstrap(),fx=(await getFixtures()).filter(x=>x.event===19);
+ const pool=bb.elements.map(element=>({element,team:bb.teams.find(t=>t.id===element.team)!}));
+ const sites=await Promise.all(["https://www.fantasyfootballscout.co.uk/team-news","https://www.rotowire.com/soccer/lineups.php"].map(async (url,n)=>{
  const r=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(8500)});
  const s=await r.text();
- return [r.status,s.length,[...new Set(Array.from(s.matchAll(/class="([^"]{1,90})"/g),x=>x[1]).filter(x=>/team|news|lineup|player|formation|pitch|date|predict/i.test(x)))].slice(0,100),s.match(/.{0,80}(?:Raya|Saliba|Haaland).{0,80}/ig)?.slice(-4)];
+ const part=s.slice(s.indexOf(n?'class="lineup is-soccer':'class="team-news-item'));
+ return [parseXI(s,n,pool,fx,Date.now()).map(x=>[x.team,Object.keys(x.notes).length]),part.slice(0,1200).replace(/\s+/g," "),part.match(/.{0,30}(?:Next Match|lineup__abbr|lineup__list|lineup__player|<h2|<h3|Last updated).{0,60}/gi)?.slice(0,6)];
  }).map(p=>p.catch(()=>null)));
  return Response.json({archive,sites});
 }
