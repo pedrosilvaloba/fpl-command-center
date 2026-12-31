@@ -1,3 +1,4 @@
+import {collectPast,coverage} from "@/lib/pressArchive26";
 import {buildCohort} from "@/lib/cohort26";
 import {after} from "next/server";
 import {frame,run,results} from "@/lib/experiment26";
@@ -12,6 +13,11 @@ export async function GET(req:Request){
  const q=new URL(req.url).searchParams;
  if(createHash("sha256").update(q.get("k")??"").digest("hex")!=="4a5bea1cb8e0d11be98dcbec9525f8e8816c6b9b8d4f5afbe4e79accfb5d28b5")return new Response(null,{status:404});
  if(q.has("results"))return Response.json(await results(q.has("ai")));
+ if(q.has("press")){
+ const db=getRedis()!;
+ if(q.has("build")&&await db.set("press26:busy",1,{ex:300,nx:true}))after(async()=>{try{await collectPast()}finally{await db.del("press26:busy")}});
+ return Response.json({busy:await db.exists("press26:busy"),progress:await db.get("press:history:progress"),rows:await coverage()});
+ }
  if(q.has("cohort")){
  const db=getRedis()!,key="cohort:26:v1:";
  if(q.has("build")&&await db.set(key+"busy",1,{ex:310,nx:true}))after(async()=>{
