@@ -1,3 +1,4 @@
+import WeeklyAudit from "@/components/WeeklyAudit";
 import {Suspense} from "react";
 import WeeklyAgent from "@/components/WeeklyAgent";
 import {oneChip} from "@/lib/weeklyPolicy";
@@ -1466,6 +1467,9 @@ export default async function Home({
         </>)}
         {view === "analisar" && (<>
           <TierHeading label="Resultados" note="o que funcionou e o que melhorar" />
+          {teamId===Number(DEFAULT_TEAM_ID) && <Suspense fallback={null}>
+            <WeeklyAudit events={bootstrap.events} positions={new Map(bootstrap.elements.map(e=>[e.id,e.element_type]))}/>
+          </Suspense>}
           {wildcardEvidence && <WildcardEvidence {...wildcardEvidence} />}
 
         {/* ================= 2. revisão da jornada ================= */}

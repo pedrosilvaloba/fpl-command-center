@@ -108,7 +108,7 @@ export async function readExternalResearch(): Promise<ExternalResearchReport | n
     return r?.version === 2 && r.mode === "editorial-feeds" && Array.isArray(r.findings) ? r : null;
   } catch { return null; }
 }
-export async function runExternalResearch(): Promise<
+export async function runExternalResearch(maxAgeHours=UPDATE_AFTER_HOURS): Promise<
   | { ok: true; productive: boolean; summary: string; detail: Record<string, unknown> }
   | { ok: false; productive: false; summary: string; error: string; retryable: boolean; detail: Record<string, unknown> }
 > {
@@ -117,7 +117,7 @@ export async function runExternalResearch(): Promise<
   try {
     const existing = await readExternalResearch();
     if (existing && existing.sourcesChecked.length === FEEDS.length && existing.findings.length > 0 &&
-        Date.now() - Date.parse(existing.at) < UPDATE_AFTER_HOURS * 3_600_000) {
+        Date.now() - Date.parse(existing.at) < maxAgeHours * 3_600_000) {
       return { ok: true, productive: true, summary: "Investigação editorial atualizada e em cache", detail: { cached: true, sources: existing.sourcesChecked.length, findings: existing.findings.length } };
     }
     const loaded = await Promise.all(FEEDS.map(async (feed) => {
@@ -153,3 +153,4 @@ export async function runExternalResearch(): Promise<
     return { ok: false, productive: false, error: String(error).slice(0,200), retryable: true, summary: "Falha a guardar investigação", detail: {} };
   }
 }
+
