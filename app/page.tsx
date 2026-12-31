@@ -975,51 +975,31 @@ export default async function Home({
   // cada jogador pela qualidade do calendário dessa semana — o que capta
   // exatamente as duas coisas que decidem um chip: brancas (zero jogos) e
   // duplas (dois).
-  const chipProjections = projectChipsByEvent(
-    transferAdvice.recommended?.xi ?? starters,
-    transferAdvice.recommended?.bench ?? bench,
-    expectationsByTeamForDisplay,
-    fromEvent,
-    expiry(fromEvent)-fromEvent+1,
-    decisionCaptain
-  );
-
   const fh=transferAdvice.scenarios.find(x=>x.chip==="freehit"&&x.available&&x.plan?.feasible&&x.plan.bankAfterM>=0);
   const allowFH=!!fh?.plan&&!squadState.chips.some(x=>x.name==="freehit"&&x.usedAtEvents.includes(fromEvent-1));
-  const chipAdvice = oneChip(planChips({
-    currentEvent: fromEvent,
-    chips: squadState.chips,
-    xi: transferAdvice.recommended?.xi ?? starters,
-    bench: transferAdvice.recommended?.bench ?? bench,
-    captain: decisionCaptain,
-    calendar,
-    leagueChips: leagueChipState.available ? leagueChipState.summaries : undefined,
-    projections: chipProjections,
-  }).map(x=>x.chip!=="freehit"?x:!allowFH?{...x,verdict:"indisponível" as const,valueNow:0,reason:"Sem Free Hit válido nesta jornada."}:{...x,valueNow:Math.max(0,fh?.gainNext??0),verdict:(fh?.gainNext??0)>0?x.verdict:"esperar" as const}), fromEvent, transferAdvice.recommended?.key==="wildcard");
-  if(selected&&transferAdvice.recommended?.key!=="wildcard"&&fromEvent<expiry(fromEvent)){
-    const recommendation=chipAdvice.find(x=>x.chip===decision?.chip&&x.verdict!=="indisponível");
-    const immediate=chipAdvice.find(x=>x.verdict==="jogar");
-    const margin=(x:typeof chipAdvice[number])=>x.valueNow-x.bestLaterValue;
-    if(recommendation&&recommendation.valueNow>0&&margin(recommendation)>=Math.max(-.5,immediate?margin(immediate)-.5:-.5)){
-      for(const entry of chipAdvice)if(entry.verdict!=="indisponível"){
-        entry.verdict=entry===recommendation?"jogar":"esperar";
-        entry.reason=entry===recommendation?"Proposta da IA dentro da margem de meio ponto face à melhor oportunidade estimada.":"Reserva para outra jornada.";
+  function policy(plan:typeof original,proposal?:string){
+    const xi=plan?.xi??starters,reserves=plan?.bench??bench,leader=plan?.captain??decisionCaptain;
+    const projections=projectChipsByEvent(xi,reserves,expectationsByTeamForDisplay,fromEvent,expiry(fromEvent)-fromEvent+1,leader);
+    const recommendations=oneChip(planChips({currentEvent:fromEvent,chips:squadState.chips,xi,bench:reserves,captain:leader,calendar,
+      leagueChips:leagueChipState.available?leagueChipState.summaries:undefined,projections}),fromEvent,plan?.key==="wildcard");
+    const free=recommendations.find(x=>x.chip==="freehit");
+    if(free){
+      if(!allowFH||!fh?.plan){free.verdict="indisponível";free.valueNow=0;free.reason="Sem Free Hit válido nesta jornada."}
+      else{
+       const top=leaders(fh.plan.xi)[0]?.captain??fh.plan.captain;
+       free.valueNow=Math.max(0,fh.plan.xiNextPoints+(top?.expectedPointsNext??0)-(plan?.xiNextPoints??0)-(leader?.expectedPointsNext??0)+(plan?.hitCost??0));
       }
-    }else if(decision?.chip==="esperar"&&immediate&&margin(immediate)<.5){
-      immediate.verdict="esperar";immediate.reason="A IA prefere manter a flexibilidade com uma diferença inferior a meio ponto.";
     }
+    const dates=fullCalendar({currentEvent:fromEvent,chips:squadState.chips,projections,wildcardAdvised:plan?.key==="wildcard",eliteGaps:eliteMissing.length},recommendations,proposal);
+    return {projections,recommendations,dates};
   }
-  const xiExpected = starters.reduce((s, p) => s + p.expectedPointsNext, 0);
-
-  // ---- v1.62: elite, calendário de chips, registo de decisões ---------
-  const ownedScored = scored.filter((p) => ownedIdSet.has(p.element.id));
-  const chipCalendar = fullCalendar({
-    currentEvent: fromEvent,
-    chips: squadState.chips,
-    projections: chipProjections,
-    wildcardAdvised: transferAdvice.recommended?.key==="wildcard",
-    eliteGaps: eliteMissing.length,
-  },chipAdvice);
+  const {projections:chipProjections,recommendations:chipAdvice,dates:chipCalendar}=policy(transferAdvice.recommended,selected?decision?.chip:undefined);
+  const modelPolicy=selected?policy(original):{dates:chipCalendar};
+  const modelChip=modelPolicy.dates.slots.find(x=>x.event===fromEvent)?.chip??null;
+  const fhLeaders=fh?.plan?leaders(fh.plan.xi)[0]:undefined;
+  const control=modelChip==="freehit"&&fh?.plan?{...fh.plan,captain:fhLeaders?.captain??fh.plan.captain,viceCaptain:fhLeaders?.vice??fh.plan.viceCaptain,hitCost:0,hits:0}:original;
+  const xiExpected=starters.reduce((s,p)=>s+p.expectedPointsNext,0);
+  const ownedScored=scored.filter(p=>ownedIdSet.has(p.element.id));
   const eliteLookup = (id: number) => (elite ? eliteOwn(elite, id) : null);
   const scenarioCandidates = squadState.available
     ? includeCandidates(scored, ownedIdSet, eliteLookup)
@@ -1058,7 +1038,7 @@ export default async function Home({
   const advisedChip = temporary?"freehit":advisedPlan?.key==="wildcard" ? "wildcard" :
     chipAdvice.find(c=>c.verdict==="jogar")?.chip ?? null;
   if (upcomingEvent && mayCaptureBenchmarks && standardView && squadState.available && advisedPlan && lineOf(advisedPlan,advisedChip) && !getFplDataHealth().degraded) {
-    if(original&&baseline.hold)await freezeWeekly({event:fromEvent,deadline:upcomingEvent.deadline_time,plan:advisedPlan,chip:advisedChip,hold:baseline.hold,model:original,ai:!!selected&&!temporary,state:squadState,sources:decision?.sources??[],pool:scored,tokens:decision?.tokens??0}).catch(()=>console.warn("snapshot unavailable"));
+    if(control&&baseline.hold)await freezeWeekly({event:fromEvent,deadline:upcomingEvent.deadline_time,plan:advisedPlan,chip:advisedChip,hold:baseline.hold,model:control,modelChip,ai:!!selected,state:squadState,sources:decision?.sources??[],pool:scored,tokens:decision?.tokens??0}).catch(()=>console.warn("snapshot unavailable"));
     await recordAdvice(
       {
         event: upcomingEvent.id,

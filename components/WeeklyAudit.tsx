@@ -43,7 +43,7 @@ export default async function WeeklyAudit({events,positions}:{
     <p>{rows.length} jornadas avaliadas · {pending} por apurar</p>
     {rows.length>0&&<p>Serviço vs. modelo base · {rows.reduce((n,r)=>n+r.agent-r.model,0)} pts. Serviço vs. manter · {rows.reduce((n,r)=>n+r.agent-r.hold,0)} pts.</p>}
     {rows.map(r=><p key={r.event}>J{r.event} · Plano {r.agent} · Modelo {r.model} · Manter {r.hold}</p>)}
-    <p className="text-xs text-text-muted">Última decisão registada antes do prazo, com chip e custos. A referência matemática inclui Wildcard quando indicada. A outra referência mantém a equipa sem chip. O saldo inclui o efeito dos chips.</p>
+    <p className="text-xs text-text-muted">Última decisão registada antes do prazo, com chip e custos. Desde a versão 7, os dois planos usam o mesmo calendário e incluem o chip escolhido. A outra referência mantém a equipa sem chip. O saldo inclui o efeito dos chips.</p>
   </section>;
  }catch{return <p>A avaliação da IA está temporariamente indisponível.</p>}
 }

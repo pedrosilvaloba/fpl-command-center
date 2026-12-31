@@ -1,0 +1,20 @@
+<!doctype html><html lang="pt-PT"><meta charset="utf-8"><meta name="robots" content="noindex"><title>FPL · Teste de ecrãs</title>
+<style>body{background:#eee;font:14px system-ui}iframe{display:block;border:0;background:white;transform-origin:top left}button{padding:10px}pre{white-space:pre-wrap}</style>
+<button onclick="test('hoje')">Hoje</button><button onclick="test('simular')">Simular</button><button onclick="test('analisar')">Resultados</button><button onclick="test('sistema')">Sistema</button>
+<pre id="result">Escolhe uma página para verificar.</pre><iframe title="Pré-visualização" height="780" width="390"></iframe>
+<script>
+const frame=document.querySelector('iframe'),result=document.querySelector('pre');
+async function check(){
+ const doc=frame.contentDocument;if(!doc?.querySelector('main'))return;
+ const lines=[];
+ for(const n of [320,360,390,430,1280,1440]){
+ frame.width=n;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+ const bounds=doc.documentElement.scrollWidth;
+ const off=[...doc.querySelectorAll('main *')].filter(el=>el.getBoundingClientRect().right>n+1&&!el.closest('[class*=overflow-x-auto]')).slice(0,2).map(el=>el.tagName+'.'+el.classList[0]);
+ lines.push(n+' → '+bounds+' '+off.join(', '));
+ }
+ frame.width=390;result.textContent=lines.join(' | ');
+}
+frame.onload=check;
+function test(view){result.textContent='A medir…';frame.src='/?view='+view}
+</script></html>

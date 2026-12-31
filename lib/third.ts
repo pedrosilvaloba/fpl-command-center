@@ -1,3 +1,4 @@
+import {allocate} from "./chipChoice";
 import {instruction,profile} from "./football";
 import {getEntryTransfers} from "./fpl-client";
 import {DEFAULT_TEAM_ID} from "./constants";
@@ -79,6 +80,18 @@ function choose(c:C,s:S,g:number){
   return utility-cost;
  };
  choices.sort((a,b)=>rank(b)-rank(a));
+ // Enforce the weekly expiry policy even when the agent prefers to defer.
+ const opportunities=choices.filter(o=>o.chip&&o.chip!=="wildcard").map(o=>{
+   const bb=o.chip==="bboost",tc=o.chip==="3xc";
+   const benefit=bb?total(o.line.bench.map(k=>c.by.get(k)!),xp):tc?xp(c.by.get(o.line.captain)!):now(o)-short;
+   return {chip:o.chip,now:benefit,later:bb||tc?Math.max(0,...projections.slice(1).map(w=>bb?w.benchBoost:w.tripleCaptain)):0};
+ });
+ const pick=allocate(g,remaining,projections,opportunities);
+ if(pick.tight&&pick.today&&choices[0]?.chip!=="wildcard"){
+   const legal=choices.filter(x=>x.chip===pick.today);
+   if(legal.length)return {choices:legal,slot,hold};
+ }
+
  return {choices,slot,hold};
 }
 function describe(c:C,options:O[]){

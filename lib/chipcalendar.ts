@@ -165,24 +165,25 @@ export function planChipCalendar(input: {
 }
 
 
+import {allocate} from "./chipChoice";
 import {expiry,schedule} from "./strategy26";
 import type {ChipAdvice} from "./chipplan";
-export function fullCalendar(input:Parameters<typeof planChipCalendar>[0],advice:ChipAdvice[]){
+export function fullCalendar(input:Parameters<typeof planChipCalendar>[0],advice:ChipAdvice[],proposal?:string){
  const g=input.currentEvent,end=expiry(g),weeksLeft=end-g+1;
  const names=(Object.keys(LABEL) as CalendarSlot["chip"][]).filter(k=>input.chips.some(c=>c.name===k&&c.remaining>0&&!c.usedAtEvents.some(e=>e<=g&&expiry(e)===end)));
  const active=advice.filter(a=>names.includes(a.chip)&&a.verdict!=="indisponível");
- const best=active.filter(a=>a.valueNow>0).sort((a,b)=>(b.valueNow-b.bestLaterValue)-(a.valueNow-a.bestLaterValue))[0];
- const tight=names.length>=weeksLeft;
- const today=input.wildcardAdvised&&names.includes("wildcard")?"wildcard":
-  active.find(a=>a.verdict==="jogar")?.chip??(tight?best?.chip:undefined);
+ const wc=input.wildcardAdvised&&names.includes("wildcard");
+ const {today:pick,tail,tight,decisions}=allocate(g,names,input.projections,active.map(a=>({chip:a.chip,now:a.valueNow,later:a.bestLaterValue})),proposal);
+ const today=wc?"wildcard":pick as CalendarSlot["chip"]|null;
  for(const a of active){
-  if(a.chip===today&&a.verdict!=="jogar"){
-   a.verdict="jogar";a.reason="Se esperares, pelo menos um chip ficará sem jornada disponível. Esta opção tem o melhor saldo atual face ao adiamento.";
-  }else if(a.chip!==today&&a.verdict==="jogar"){a.verdict="esperar";a.reason="Só podes usar um chip por jornada."}
+  const edge=decisions.find(d=>d.chip===a.chip)?.edge;
+  a.verdict=a.chip===today?"jogar":"esperar";
+  a.reason=a.chip===today?(tight?"Poucas datas disponíveis. ":"")+"Ganho de "+a.valueNow.toFixed(1)+" pontos nesta jornada. Margem estimada de "+(edge??0).toFixed(1)+" depois de reservar os restantes chips.":
+    today?"Só podes ativar um chip. A prioridade é "+LABEL[today]+".":g===end?"Sem ganho positivo previsto antes de expirar.":"Guardar permite uma combinação de datas mais favorável ou de valor semelhante.";
  }
  const slots:CalendarSlot[]=[];
  if(today)slots.push({chip:today,label:LABEL[today],event:g,why:"Prioridade desta jornada. Confirma a disponibilidade dos jogadores."});
- const later=schedule(g,names.filter(x=>x!==today),input.projections.filter(x=>x.event>g));
+ const later=wc?schedule(g,names.filter(x=>x!==today),input.projections.filter(x=>x.event>g)):tail;
  for(const item of later){
   const chip=item.chip as CalendarSlot["chip"];
   slots.push({chip,label:LABEL[chip],event:item.event,why:chip==="wildcard"?"Reserva provisória. Exige vantagem demonstrável sobre as trocas livres.":chip==="freehit"?"Janela para ausências ou jogos em falta. Rever quando houver alterações.":"Estimativa de "+item.score+" pontos adicionais, sujeita a rotação e alterações do calendário."});

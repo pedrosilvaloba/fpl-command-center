@@ -75,3 +75,12 @@ const ex=new Map([[1,[{event:10,cleanSheetProbability:.3,expectedGoalsFor:1.2,ex
 assert.equal(projectPlayer(people[0],9,ex,9),0);
 assert.ok(projectPlayer({...people[0],expectedPointsNext:0},10,ex,9)>0);
 console.log("Passed yellow card, captain, pricing, named injury, blank and appearance checks");
+import {allocate} from "../lib/chipChoice";
+const expiryOptions=[{chip:"bboost",now:10,later:15},{chip:"3xc",now:7,later:14}];
+const lastWeeks=[weeks[0],{...weeks[1],benchBoost:15,tripleCaptain:14}];
+assert.equal(allocate(18,["bboost","3xc"],lastWeeks,expiryOptions,"esperar").today,"bboost");
+assert.equal(allocate(18,["3xc"],lastWeeks,expiryOptions).today,null);
+assert.equal(allocate(19,["bboost","3xc"],lastWeeks,expiryOptions).today,"bboost");
+assert.equal(allocate(38,["3xc"],[],expiryOptions).today,"3xc");
+assert.equal(allocate(19,["freehit"],[],[{chip:"freehit",now:-1,later:0}]).today,null);
+console.log("Shared chip opportunity and expiry checks passed");
