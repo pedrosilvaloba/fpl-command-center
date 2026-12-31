@@ -132,7 +132,7 @@ export default function GameweekReviewPanel({ review }: { review: GameweekReview
             ) : (
               <>
                 A melhor escolha dentro do teu onze teria sido{" "}
-                <strong>{review.captain.best}</strong> ({review.captain.bestPoints} pts). Diferença observada de{" "
+                <strong>{review.captain.best}</strong> ({review.captain.bestPoints} pts). Diferença observada de{" "}
                 <strong className="text-danger">{review.captain.cost} pontos</strong>.
               </>
             )}
