@@ -1,3 +1,4 @@
+import {after} from "next/server";
 import {frame,run,results} from "@/lib/experiment26";
 import {collect} from "@/lib/scout26";
 import {getFixtures,getBootstrap} from "@/lib/fpl-client";
@@ -5,11 +6,47 @@ import {createHash} from "node:crypto";
 import {getRedis} from "@/lib/kv";
 
 export const dynamic="force-dynamic";
-export const maxDuration=120;
+export const maxDuration=300;
 export async function GET(req:Request){
  const q=new URL(req.url).searchParams;
  if(createHash("sha256").update(q.get("k")??"").digest("hex")!=="4a5bea1cb8e0d11be98dcbec9525f8e8816c6b9b8d4f5afbe4e79accfb5d28b5")return new Response(null,{status:404});
  if(q.has("results"))return Response.json(await results(q.has("ai")));
+ if(q.has("start")){
+ const tests=(q.get("start")??"").split(",").map(Number);
+ if(tests.some(n=>![2,3,5,6,7].includes(n)))return new Response(null,{status:400});
+ const db=getRedis()!;
+ await db.set("isolated26:1:authorised",108,{ex:7200,nx:true});
+ const begin=Date.now();
+ const launched=[];
+ for(const test of new Set(tests)){
+ const worker="isolated26:1:worker:"+test;
+ if(!await db.set(worker,1,{nx:true,ex:310}))continue;
+ launched.push(test);
+ after(async()=>{
+ try{
+ for(let g=1;g<=18;g++){
+ if(await db.exists("isolated26:1:1:"+test+":"+g))continue;
+ if(Date.now()-begin>185000)break;
+ await db.set(worker+":log",{g,stage:"frame"},{ex:86400});
+ const f=await frame(g);
+ await db.set(worker+":log",{g,stage:"solve"},{ex:86400});
+ const r=await run(g,test,true,f);
+ await db.set(worker+":log",{g,stage:"done",tokens:r.tokens},{ex:86400});
+ }
+ }catch(e){await db.set(worker+":log",{error:String(e).slice(0,120)},{ex:86400})}
+ finally{await db.del(worker)}
+ });
+ }
+ return Response.json({launched});
+ }
+ if(q.has("progress")){
+ const db=getRedis()!;
+ const group=await Promise.all([2,3,5,6,7].map(async test=>{
+ const worker="isolated26:1:worker:"+test;
+ return [test,await db.exists(worker),await db.get(worker+":log")];
+ }));
+ return Response.json({group,calls:await db.get("isolated26:1:count")});
+ }
  if(q.has("g")){
  const g=Number(q.get("g"));
  if(!Number.isInteger(g)||g<1||g>18)return new Response(null,{status:400});

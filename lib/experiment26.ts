@@ -90,6 +90,11 @@ export async function run(g:number,test:number,ai:boolean,f:Frame){
  const before=g===1?null:await db.get<Result>(key(g-1,test,ai));
  if(g>1&&!before)throw Error("falta J"+(g-1));
  const s=before?.state??core.initial;
+ if(ai&&test===3&&!f.frozen.size){
+ const control=await db.get<Result>(key(g,1,false));
+ if(!control||g>=8)throw Error("falta controlo");
+ const carry={...control,test};await db.set(k,carry,{ex:31536000,nx:true});return carry;
+ }
  const {c,a,b,reset,defaults,describe}=prepare(f,g,test,s);
  let A=a,B=defaults(b),C=g===1?a:defaults(reset),tokens=0,calls=0;
  if(ai){
@@ -110,9 +115,10 @@ export async function run(g:number,test:number,ai:boolean,f:Frame){
  const response=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",cache:"no-store",signal:AbortSignal.timeout(60000),
  headers:{Authorization:"Bearer "+process.env.OPENAI_API_KEY,"Content-Type":"application/json"},
  body:JSON.stringify({model:"gpt-6-luna",store:false,reasoning_effort:"low",max_completion_tokens:2400,messages:[{role:"system",content:prompt},{role:"user",content:JSON.stringify(payload)}],response_format:{type:"json_schema",json_schema:{name:"study",strict:true,schema:{type:"object",additionalProperties:false,required:["A","B","C"],properties:{C:field(reset.choices.length),A:field(1),B:field(b.choices.length)}}}}})});
- if(!response.ok)throw Error("API "+response.status);
+ if(!response.ok){await db.del(k+":lock");throw Error("API "+response.status)}
  const reply=await response.json();
  const answer=JSON.parse(reply.choices[0].message.content);
+ await db.set(k+":decision",{answer,model:reply.model,usage:reply.usage},{nx:true,ex:31536000});
 
  A=t.apply(c,[a],answer.A);B=t.apply(c,b.choices,answer.B);C=g===1?A:t.apply(c,reset.choices,answer.C);
  tokens=reply.usage?.total_tokens??0;calls=1;
