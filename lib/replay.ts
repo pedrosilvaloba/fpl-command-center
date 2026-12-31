@@ -192,23 +192,3 @@ export async function resumeReplay(){
  }
  }finally{await db.del(prefix+"runner")}
 }
-export async function audit18(){
- const db=getRedis()!;
- const rows=await db.mget<Outcome[]>(...Array.from({length:18},(_,i)=>resultKey(i+1)));
- const audit=[];
- for(const a of rows.slice(1)){
-  const prev=rows[a.g-2].next;
-  const c=await context(a.g);
-  const old=Object.keys(prev.paid).map(x=>c.by.get(+x)!);
-  const noMove=option(c,prev,a.g,old,["3xc","bboost"].includes(a.managed.chip)?a.managed.chip:"");
-  const actual=a.managed.line;
-  const now=[...actual.xi,...actual.bench].map(x=>c.by.get(x)!);
-  const current=option(c,prev,a.g,now,a.managed.chip);
-  if(current.state.bank!==a.next.bank||current.hit!==a.managed.hit||current.state.free!==a.next.free||Object.keys(current.state.paid).join()!==Object.keys(a.next.paid).join())throw Error("state "+a.g);
-  const hold=score(c,noMove);
-  const selected=score(c,current);
-  const lineupScore=(o:O)=>simulateLineup({...o.line,players:c.players,hitCost:o.hit,chip:o.chip,captain:null,vice:null}).points;
-  audit.push([a.g,hold.pts,selected.pts,a.managed.pts,hold.cap,selected.cap,lineupScore(current)-lineupScore(noMove),menu(c,prev,a.g).filter(x=>!x.chip).length]);
- }
- return audit;
-}

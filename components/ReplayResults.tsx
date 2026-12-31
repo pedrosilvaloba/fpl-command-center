@@ -1,3 +1,4 @@
+import ReplayDiagnosis from "./ReplayDiagnosis";
 import {getRedis} from "@/lib/kv";
 import {getBootstrap,getEntryPicks,getEventLive} from "@/lib/fpl-client";
 import {DEFAULT_TEAM_ID} from "@/lib/constants";
@@ -57,7 +58,9 @@ export default async function ReplayResults(){
  <p className="text-xs text-text-muted">Nos teus 15 mantêm-se as tuas compras, chips e penalizações. Na gestão livre cada equipa começa com £100 M. Preços históricos, minutos e forma anteriores ao prazo. Sem arquivo completo de notícias, lesões ou previsões iniciais. As escolhas foram reconstruídas hoje.</p>
  <table className="w-full text-right tabular-nums text-xs"><thead><tr><th rowSpan={2}>J</th><th rowSpan={2}>Tu</th><th colSpan={2}>Teus 15</th><th colSpan={2}>Gestão livre</th></tr><tr><th>Modelo</th><th>IA</th><th>Modelo</th><th>IA</th></tr></thead>
  <tbody>{rows.map(r=><tr key={r.g}><td>{r.g}{r.g===18&&!settled?"*":""}</td><td>{r.real}</td>{keys.map(k=><td key={k}>{r[k]?.pts??"—"}</td>)}</tr>)}</tbody></table>
+ {!settled&&rows.length===18&&rows.every(r=>r.ai&&r.managed)&&<p>J1–18 provisório · Tu {total(rows)} · IA com os teus 15 {sum(rows,"ai")} · IA livre {sum(rows,"managed")}</p>}
  {!settled&&<p className="text-xs">* J18 provisória. Todas as equipas usam pontos por jogador. O histórico oficial pode divergir.</p>}
+ {rows.length===18&&rows.every(r=>r.ai&&r.managed)&&total(rows.slice(0,17))===973&&sum(rows.slice(0,17),"managed")===969&&sum(rows.slice(0,17),"ai")===930&&<ReplayDiagnosis/>}
  <details><summary className="cursor-pointer">Onzes, capitães, transferências e chips</summary>
  {rows.map(r=><details key={r.g} className="my-2"><summary className="cursor-pointer">J{r.g}</summary>
  {keys.map((k,i)=>{const a=r[k];return a?<div key={k} className="my-3 text-xs"><b>{labels[i]} · {a.pts} pts · {a.chip||"sem chip"}</b>
