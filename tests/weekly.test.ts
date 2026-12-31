@@ -128,3 +128,37 @@ import {assessPlan as assessBundle,adjudicate as verdict26,legal as legal26} fro
  assert.equal(assessBundle(leader,hold,no,no,1).score,12);
  console.log("Joint audit: transfers, captain, chip opportunity cost and evidence passed");
 }
+
+import {liveBudget,quotaNotice,choiceKey,articleKey,rebind} from "../lib/liveReview";
+import type {Choice} from "../lib/agentChoice";
+{
+  const hour=3600000, end=Date.parse("2027-01-01T18:30Z");
+  const early=liveBudget(end-12*hour-1,end)!;
+  assert.equal(early.cap,14);
+  assert.equal(early.nextStage,end-12*hour);
+  assert.equal(liveBudget(end-12*hour,end)?.cap,17);
+  assert.equal(liveBudget(end-2*hour-1,end)?.cap,17);
+  assert.equal(liveBudget(end-2*hour,end)?.cap,20);
+  assert.equal(liveBudget(end,end),null);
+  assert.equal(liveBudget(end,NaN),null);
+  const prev=liveBudget(Date.parse("2026-12-31T23:59:59Z"),end)!;
+  assert.equal(prev.live,"weekly:live:quota:2026-12-31");
+  assert.notEqual(prev.live,prev.legacy);
+  assert.equal(liveBudget(prev.nextDay,end)?.live,"weekly:live:quota:2027-01-01");
+  assert.match(quotaNotice(prev,true,end),/00:00/);
+  assert.match(quotaNotice(early,false,end),/06:30/);
+  assert.match(quotaNotice(early,true,end),/até ao fecho/);
+  const option:Choice={plan:{...h,moves:[],hitCost:0,bankAfterM:1},captain:h.xi[1],vice:h.xi[2],id:"P1C2"};
+  const key=choiceKey(option);
+  assert.equal(choiceKey({...option,id:"P4C2",plan:{...option.plan,xi:h.xi.slice().reverse()}}),key);
+  assert.notEqual(choiceKey({...option,vice:h.xi[3]}),key);
+  assert.notEqual(choiceKey({...option,plan:{...option.plan,bench:h.bench.slice().reverse()}}),key);
+  assert.notEqual(choiceKey({...option,plan:{...option.plan,bankAfterM:0}}),key);
+  const article={url:"https://example.org/a",title:"A",source:"A",publishedAt:"2026-12-31",subject:"team-news" as const};
+  const source=articleKey(article), saved={option:key,citations:[source]};
+  const entries=[{key:"other",id:"P1C2"},{key,id:"P4C2"}];
+  assert.deepEqual(rebind(saved,entries,["other",source]),{choice:"P4C2",refs:[2]});
+  assert.equal(rebind(saved,entries,[articleKey({...article,title:"Update"})]),null);
+  assert.equal(rebind(saved,entries.slice(0,1),[source]),null);
+  console.log("Live AI review: quota windows, UTC rollover, plan identity and citations passed");
+}

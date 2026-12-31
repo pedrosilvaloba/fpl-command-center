@@ -162,7 +162,7 @@ export async function play(g:number){
  const system="És o decisor semanal de Fantasy Premier League. Escolhe independentemente duas opções para maximizar pontos. A: só onze, banco e capitão nesta jornada com plantel e chip fixos, ignora saldo e livres. B: gere a época até J38. Podes contrariar a referência matemática (índice 0). Pondera forma, minutos, rotação, calendário refletido nas projeções, ganhos a cinco jornadas, custo e flexibilidade. Os chips disponíveis caducam no fim da J19, só um por semana. Free Hit reverte. Previsões iniciais incertas, evita reagir a um só jogo e gastar cedo sem ganho robusto. Não uses resultados externos. Jogadores=[ID, posição, previsão agora, previsão em 5 jornadas, minutos previstos, forma, minutos acumulados, preço em décimas]. Opções=[índice, chip, custo em pontos, livres seguintes, saldo em décimas, capitão, vice, onze, banco por ordem, projeção líquida agora incluindo capitão e chip, projeção do onze a 5 jornadas sem capitão, com penalização]. Escolhe um índice por equipa.";
  const data={jornada:g,livres:prev.free,plantelAnterior:Object.keys(prev.paid),chips:chips.filter(x=>!prev.used.includes(x)),A:brief(c,A),B:brief(c,B)};
  if(!await db.set(prefix+"busy:"+g,1,{nx:true,ex:90}))throw Error("busy");
- const quota="weekly:quota:"+new Date().toISOString().slice(0,10);
+ const quota=prefix+"quota:"+new Date().toISOString().slice(0,10);
  const ok=await db.eval("local v=tonumber(redis.call('GET',KEYS[1]) or 0); if v>=20 then return 0 end; redis.call('INCR',KEYS[1]);redis.call('EXPIRE',KEYS[1],172800);return 1",[quota],[]);
  if(!ok){await db.del(prefix+"busy:"+g);throw Error("quota")}
  const prop=(opts:O[])=>({type:"integer",enum:opts.map((_,i)=>i)});
@@ -186,7 +186,7 @@ export async function resumeReplay(){
  try{
  for(let g=2;g<=18&&Date.now()<until;g++){
   if(await db.exists(resultKey(g)))continue;
-  const quota="weekly:quota:"+new Date().toISOString().slice(0,10);
+  const quota=prefix+"quota:"+new Date().toISOString().slice(0,10);
   if(Number(await db.get(quota))>=17)return;
   await play(g);
  }
