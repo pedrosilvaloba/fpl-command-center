@@ -214,18 +214,9 @@ export default function MyTeamPanel({
   const starters = ownedScored.filter((p) => p.position <= 11);
   const bench = ownedScored.filter((p) => p.position > 11);
 
-  const suggestions = useMemo(() => {
-    if (!picks || !Array.isArray(picks.picks)) return [];
-    return suggestTransfers(
-      picks.picks.map((p) => p.element),
-      scored,
-      2
-    ).slice(0, 6);
-  }, [picks, scored]);
-
   function save() {
     const id = input.trim();
-    if (!/^\d+$/.test(id)) {
+    if (!/^[1-9]\d{0,8}$/.test(id)) {
       setError("O Team ID é só números — copia-o do URL da FPL (…/entry/1234567/…).");
       return;
     }
@@ -242,19 +233,7 @@ export default function MyTeamPanel({
   }
 
   function forget() {
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-      document.cookie = "fpl_team_id=" + DEFAULT_TEAM_ID + "; Path=/; Max-Age=31536000; SameSite=Lax";
-    } catch {
-      // ignore
-    }
-    setTeamId(DEFAULT_TEAM_ID);
-    setEntry(null);
-    setPicks(null);
-    setInput("");
-    const params = new URLSearchParams(window.location.search);
-    params.set("team", DEFAULT_TEAM_ID);
-    router.replace("/?" + params.toString(), { scroll: false });
+    setTeamId(null);setInput("");setEntry(null);setPicks(null);
   }
 
   if (!teamId) {
@@ -375,30 +354,10 @@ export default function MyTeamPanel({
               ))}
             </div>
           </div>
-          <div>
-            <h3 className="font-display text-lg tracking-wide mb-2">
-              Sugestões de Transferência
-            </h3>
-            {suggestions.length === 0 ? (
-              <p className="text-sm text-text-muted">
-                Sem sugestões óbvias esta semana — o plantel está bem
-                posicionado segundo o motor de pontuação atual.
-              </p>
-            ) : (
-              <div className="rounded-lg border border-border px-3">
-                {suggestions.map((s, i) => (
-                  <TransferSuggestionRow key={i} s={s} />
-                ))}
-              </div>
-            )}
-            <p className="text-xs text-text-muted mt-2 opacity-70">
-              Comparação por pontuação do motor v1, sem considerar quantas
-              transferências grátis tens disponíveis nem o custo de hits —
-              usa isto como ponto de partida, não como ordem direta.
-            </p>
-          </div>
+          <a className="text-accent underline" href={"?team="+teamId+"&view=hoje#fazer"}>Ver plano com custos e transferências livres</a>
         </div>
       )}
     </div>
   );
 }
+

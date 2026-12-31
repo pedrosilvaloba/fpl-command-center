@@ -8,7 +8,7 @@ export default function WildcardEvidence({configured,results,pending,lastCapture
  const complete=results.filter(r=>policies.every(p=>r.results.some(x=>x.policy===p&&Number.isFinite(x.points))));
  const total=(p:typeof policies[number])=>complete.reduce((sum,r)=>sum+(r.results.find(x=>x.policy===p)?.points??0),0);
  return <section className="rounded-xl border border-border bg-surface p-4 space-y-3" aria-label="Evidência real dos Wildcards">
-  <h3 className="text-base font-bold text-text">O modelo está a ganhar?</h3>
+  <h3 className="text-base font-bold text-text">Wildcard · resultados do teste independente</h3>
   {!configured?<p className="text-sm text-warn">Armazenamento indisponível: não é possível registar provas prospetivas.</p>:
    <><p className="text-sm text-text-muted">{complete.length} jornadas avaliadas · {pending.length} aguardam resultado.</p>
    {lastCapture && <p className={`text-xs ${lastCapture.ok?"text-text-muted":"text-warn"}`}>

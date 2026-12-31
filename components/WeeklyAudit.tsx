@@ -11,11 +11,12 @@ export default async function WeeklyAudit({events,positions}:{
  try{
   const redis=getRedis();
   if(!redis)return null;
-  const keys=events.map(e=>"weekly:lead-freeze:"+e.deadline_time);
+  const keys=events.map(e=>"weekly:v6:"+e.deadline_time);
   if(!keys.length)return null;
   const saved=await redis.mget<(Saved|null)[]>(...keys);
   const rows:Score[]=[];
   let pending=0;
+  const frozen=saved.filter(x=>x!=null);
   for(const [index,s] of saved.entries()){
     if(!s||s.at>=Date.parse(events[index].deadline_time)||s.event!==events[index].id)continue;
     if(!events[index].finished){pending++;continue}
@@ -37,11 +38,12 @@ export default async function WeeklyAudit({events,positions}:{
     rows.push(result);
   }
   return <section className="space-y-2 rounded-xl border border-border p-4 text-sm">
-    <strong>O analista IA melhorou as decisões?</strong>
+    <strong>Plano semanal · comparação com manter</strong>
+    <p>Com IA · {frozen.filter(x=>x.choice==="IA").length}/{frozen.length} registos · restantes pelo modelo</p>
     <p>{rows.length} jornadas avaliadas · {pending} por apurar</p>
-    {rows.length>0&&<p>IA vs. modelo · {rows.reduce((n,r)=>n+r.agent-r.model,0)} pts. IA vs. manter · {rows.reduce((n,r)=>n+r.agent-r.hold,0)} pts.</p>}
-    {rows.map(r=><p key={r.event}>J{r.event} · IA {r.agent} · Modelo {r.model} · Manter {r.hold}</p>)}
-    <p className="text-xs text-text-muted">Primeira decisão da IA guardada antes do fecho, incluindo a escolha do capitão. Simulação de uma jornada com capitão, substituições e penalizações, sem chips nos três cenários. Exclui Wildcard e Free Hit. A análise mais recente pode já ter mudado.</p>
+    {rows.length>0&&<p>Serviço vs. modelo base · {rows.reduce((n,r)=>n+r.agent-r.model,0)} pts. Serviço vs. manter · {rows.reduce((n,r)=>n+r.agent-r.hold,0)} pts.</p>}
+    {rows.map(r=><p key={r.event}>J{r.event} · Plano {r.agent} · Modelo {r.model} · Manter {r.hold}</p>)}
+    <p className="text-xs text-text-muted">Última decisão registada antes do prazo, com chip e custos. A referência matemática inclui Wildcard quando indicada. A outra referência mantém a equipa sem chip. O saldo inclui o efeito dos chips.</p>
   </section>;
  }catch{return <p>A avaliação da IA está temporariamente indisponível.</p>}
 }

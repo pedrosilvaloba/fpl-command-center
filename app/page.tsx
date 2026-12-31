@@ -1,3 +1,6 @@
+import CompareNow from "@/components/CompareNow";
+import {lineOf} from "@/lib/decisionCheck";
+import {freezeWeekly} from "@/lib/freezeWeekly";
 import {expiry,refine,wcSafe,min,leaders} from "@/lib/strategy26";
 import LongReview from "@/components/LongReview";
 import {nextFactor} from "@/lib/longReview";
@@ -262,7 +265,7 @@ function Section({
 }) {
   return (
     <section id={id} className="scroll-mt-24">
-      <div className="mb-2.5">
+      <div className={id==="fazer"?"sr-only":"mb-2.5"}>
         {eyebrow && <p className="eyebrow mb-1 text-accent">{eyebrow}</p>}
         <h2 className="text-balance font-display text-xl font-bold tracking-tight text-text md:text-2xl">
           {title}
@@ -428,7 +431,7 @@ export default async function Home({
   // that hides: the research pass reported OK with zero notes accepted AND
   // zero rejected — nothing was ever submitted to be judged — and the card
   // was green. Not a failure, not health either.
-  const emptyJobs = storageConfigured ? jobHealth.filter((j) => j.status === "vazia") : [];
+  const jobsWithoutResult = storageConfigured ? jobHealth.filter((j) => j.status === "vazia") : [];
 
   const currentEventForPicks = bootstrap.events.find((e) => e.is_current);
   const picksEvent = currentEventForPicks?.id ?? Math.max(1, fromEvent - 1);
@@ -559,6 +562,7 @@ export default async function Home({
     backtest ? backtest.metrics.events.length : 0
   );
   const dispersion = applyDispersionCorrection(levelled, dispersionCorrection);
+  const emptyJobs=jobsWithoutResult.filter(j=>!lastSeasonTable.size||!j.label.toLowerCase().includes("época passada"));
   const verified=validProspectiveMinutesSnapshot(recentMinutes,fromEvent,bootstrap.events.find(e=>e.id===fromEvent)?.deadline_time??"");
   const correction=teamId===Number(DEFAULT_TEAM_ID)?await nextFactor(bootstrap.events.filter(e=>e.id<fromEvent),new Map(bootstrap.elements.map(e=>[e.id,e.element_type]))).catch(()=>1):1;
   const scored = experimentalRecentMinutes?dispersion.applied:dispersion.applied.map(p=>refine(p,fromEvent,
@@ -771,7 +775,7 @@ export default async function Home({
   const pair=original?leaders(original.xi,Math.max(-1,Math.min(1,posture.beta)),elite?.event===lastPublishedEvent?elite.cap:{})[0]:undefined;
   if(pair&&original){original.captain=pair.captain;original.viceCaptain=pair.vice}
   const eligible=standardView && upcomingEvent?.id===fromEvent && squadState.available &&
-    original?.feasible && original.key!=="wildcard" && !getFplDataHealth().degraded;
+    original?.feasible && !getFplDataHealth().degraded;
   const originalCaptain=original?.captain;
   const originalVice=original?.viceCaptain?.element.id===originalCaptain?.element.id?original?.captain:original?.viceCaptain;
   const decision=eligible&&original&&baseline.hold&&upcomingEvent?await decideWeekly({
@@ -921,7 +925,7 @@ export default async function Home({
     captainOverrideMargin(backtest?.metrics.mae)
   );
   const captainDecision=selected?{...referenceCaptain,captain:selected.captain,reason:decision?.armband??referenceCaptain.reason}:referenceCaptain;
-  const decisionCaptain = selected?.captain??original?.captain??captainDecision.captain;
+  let decisionCaptain = selected?.captain??original?.captain??captainDecision.captain;
   // O VICE PASSA A ESTAR NO CABEÇALHO, AO LADO DO CAPITÃO.
   //
   // É uma decisão que se toma na mesma altura, no mesmo ecrã da FPL, e que
@@ -932,11 +936,11 @@ export default async function Home({
   const modelVice = transferAdvice.recommended?.viceCaptain ?? viceCaptain;
   // Se a elite levou a braçadeira para o vice do modelo, o vice passa a ser
   // o capitão do modelo — a segunda melhor opção continua lá.
-  const decisionVice =
+  let decisionVice =
     modelVice && decisionCaptain && modelVice.element.id === decisionCaptain.element.id
       ? captainDecision.modelChoice
       : modelVice;
-  const decisionHeadline = (() => {
+  let decisionHeadline = (() => {
     const plan = transferAdvice.recommended;
     if (!plan) {
       return "Ainda sem plantel teu publicado — este é o onze que o modelo escolheria hoje.";
@@ -975,6 +979,8 @@ export default async function Home({
     decisionCaptain
   );
 
+  const fh=transferAdvice.scenarios.find(x=>x.chip==="freehit"&&x.available&&x.plan?.feasible&&x.plan.bankAfterM>=0);
+  const allowFH=!!fh?.plan&&!squadState.chips.some(x=>x.name==="freehit"&&x.usedAtEvents.includes(fromEvent-1));
   const chipAdvice = oneChip(planChips({
     currentEvent: fromEvent,
     chips: squadState.chips,
@@ -984,7 +990,7 @@ export default async function Home({
     calendar,
     leagueChips: leagueChipState.available ? leagueChipState.summaries : undefined,
     projections: chipProjections,
-  }), fromEvent, transferAdvice.recommended?.key==="wildcard");
+  }).map(x=>x.chip!=="freehit"?x:!allowFH?{...x,verdict:"indisponível" as const,valueNow:0,reason:"Sem Free Hit válido nesta jornada."}:{...x,valueNow:Math.max(0,fh?.gainNext??0),verdict:(fh?.gainNext??0)>0?x.verdict:"esperar" as const}), fromEvent, transferAdvice.recommended?.key==="wildcard");
   const xiExpected = starters.reduce((s, p) => s + p.expectedPointsNext, 0);
 
   // ---- v1.62: elite, calendário de chips, registo de decisões ---------
@@ -993,7 +999,7 @@ export default async function Home({
     currentEvent: fromEvent,
     chips: squadState.chips,
     projections: chipProjections,
-    wildcardAdvised: transferAdvice.wildcard?.advise ?? false,
+    wildcardAdvised: transferAdvice.recommended?.key==="wildcard",
     eliteGaps: eliteMissing.length,
   },chipAdvice);
   const eliteLookup = (id: number) => (elite ? eliteOwn(elite, id) : null);
@@ -1020,11 +1026,21 @@ export default async function Home({
     } catch { console.warn("wildcard-prospective-capture-failed"); }
   }
   // O conselho desta jornada fica registado até ao deadline (lib/decisions.ts).
-  const advisedPlan = transferAdvice.recommended;
+  const temporary=allowFH&&chipAdvice.some(x=>x.chip==="freehit"&&x.verdict==="jogar")?fh?.plan:null;
+  if(temporary){
+    const pair=leaders(temporary.xi)[0];
+    decisionCaptain=pair?.captain??temporary.captain;
+    decisionVice=pair?.vice??temporary.viceCaptain;
+    decisionHeadline="Free Hit · equipa só para esta jornada";
+  }
+  const advisedPlan=temporary?{...temporary,captain:decisionCaptain,viceCaptain:decisionVice,hitCost:0,hits:0}:transferAdvice.recommended;
+  const riskMove=advisedPlan?.moves.find(m=>min(m.out)<60&&min(m.out)>0);
+  const riskText=riskMove?"Confirma "+riskMove.out.element.web_name+" antes de vender. A previsão é de "+Math.round(min(riskMove.out))+" min. "+(riskMove.out.element.news||"Sem confirmação individual da FPL."):"";
   const shadowPlan = selectShadowTransferPlan(transferAdvice.plans);
-  const advisedChip = advisedPlan?.key==="wildcard" ? "wildcard" :
+  const advisedChip = temporary?"freehit":advisedPlan?.key==="wildcard" ? "wildcard" :
     chipAdvice.find(c=>c.verdict==="jogar")?.chip ?? null;
-  if (upcomingEvent && mayCaptureBenchmarks && standardView && squadState.available && (!eligible||selected) && !getFplDataHealth().degraded) {
+  if (upcomingEvent && mayCaptureBenchmarks && standardView && squadState.available && advisedPlan && lineOf(advisedPlan,advisedChip) && !getFplDataHealth().degraded) {
+    if(original&&baseline.hold)await freezeWeekly({event:fromEvent,deadline:upcomingEvent.deadline_time,plan:advisedPlan,chip:advisedChip,hold:baseline.hold,model:original,ai:!!selected&&!temporary,state:squadState,sources:decision?.sources??[],pool:scored,tokens:decision?.tokens??0}).catch(()=>console.warn("snapshot unavailable"));
     await recordAdvice(
       {
         event: upcomingEvent.id,
@@ -1039,7 +1055,7 @@ export default async function Home({
         })),
         hitCost: advisedPlan?.hitCost ?? 0,
         chip: advisedChip,
-        captainSource: selected?"IA":captainDecision.source,
+        captainSource: selected&&!temporary?"IA":captainDecision.source,
         shadowPlan: shadowPlan ? {
           xi:shadowPlan.xi.map(p=>p.element.id),bench:shadowPlan.bench.map(p=>p.element.id),
           captain:shadowPlan.captain?.element.id??null,vice:shadowPlan.viceCaptain?.element.id??null,
@@ -1156,43 +1172,36 @@ export default async function Home({
             primeira coisa a saber, não uma nota de rodapé no fim. */}
         <StaleDataBanner health={getFplDataHealth()} now={nowMs} />
         {squadState.available && squadState.fromEvent!==lastPublishedEvent && <section className="rounded-xl border border-accent/40 bg-surface-2 p-4 text-sm">
-          <strong>Free Hit na J{lastPublishedEvent} · plantel permanente da J{squadState.fromEvent}</strong>
+          <details><summary>Free Hit na J{lastPublishedEvent} · plantel permanente da J{squadState.fromEvent}</summary>
           <p>As previsões usam os 15 jogadores anteriores ao Free Hit. O resultado da J{lastPublishedEvent} continua a contar. Orçamento estimado com base na J{squadState.fromEvent}. Confirma na FPL os preços de venda e as trocas ainda privadas.</p>
-          <p className="mt-2 text-xs text-text-muted">{squadState.owned.map(p=>playerNames.get(p.elementId)).join(" · ")}</p>
+          <p className="mt-2 text-xs text-text-muted">{squadState.owned.map(p=>playerNames.get(p.elementId)).join(" · ")}</p></details>
         </section>}
         {view === "hoje" && (<>
-        <TierHeading label="Hoje" note="a tua próxima ação" />
+
         {/* ================= 1. o que fazer ================= */}
         <Section
           id="fazer"
-          eyebrow="A decisão"
-          title="A decisão desta jornada"
+
+          title="Plano da jornada"
           primary
         >
-          <ActionHero ai={!!selected}
+          <ActionHero ai={!!selected&&!temporary}
             headline={decisionHeadline}
             captain={decisionCaptain?.element.web_name??"—"}
             vice={decisionVice?.element.web_name??"—"}
             freeTransfers={squadState.available?squadState.freeTransfers:null}
             bank={squadState.available?squadState.totalBudgetM:null}
-            gain={transferAdvice.recommended?.netGainVsHold??null}
-            simHref={viewHref(teamId,"simular",{chip:"wildcard",perfil:wildcardProfile})+"#cenarios"}
+            gain={temporary?null:advisedPlan?.netGainVsHold??null}
+            simHref={viewHref(teamId,"simular")+"#comparar"}
           >
-            {(transferAdvice.recommended?.moves??[]).length>0&&(
-              <div className="action-hero-moves">
-                {transferAdvice.recommended!.moves.slice(0,3).map(m=>(
-                  <div className="action-hero-move" key={m.in.element.id}>
-                    <span className="action-out">{m.out.element.web_name}</span>
-                    <span aria-hidden>→</span>
-                    <span className="action-in">{m.in.element.web_name}</span>
-                  </div>
-                ))}
-              </div>
-            )}
+            {advisedPlan&&<div className="mt-3 text-sm">
+              <strong>{temporary?"Free Hit · regressam os teus 15 e as livres":advisedChip==="3xc"?"Triplo capitão":advisedChip==="bboost"?"Bench Boost":advisedChip==="wildcard"?"Wildcard":"Sem chip"} · {advisedPlan.hitCost} pts de custo</strong>
+              {baseline.hold&&<p>Onze vs. manter · {(advisedPlan.xiNextPoints-baseline.hold.xiNextPoints-advisedPlan.hitCost).toFixed(1)} pts nesta jornada, sem capitão ou chip.</p>}
+              {riskText&&!temporary&&<p className="mt-2 text-[#fbe594]">{riskText}</p>}
+              {advisedPlan.moves.length>2&&<details><summary>Ver as {advisedPlan.moves.length} trocas</summary>{advisedPlan.moves.map(m=><p key={m.out.element.id}>{m.out.element.web_name} → {m.in.element.web_name}</p>)}</details>}
+              {eligible&&!selected&&<p className="mt-1 text-xs">{decision?.status??"IA indisponível"}</p>}
+            </div>}
           </ActionHero>
-          {teamId===Number(DEFAULT_TEAM_ID) && squadState.available && advisedPlan && <RecoveryPanel squads={publicSquads} xi={advisedPlan.xi} event={fromEvent} pool={scored} watched={[...ownedScored,...advisedPlan.squad]} now={nowMs}/>}
-          {decision?.panel??(eligible?<p>IA temporariamente indisponível. O plano apresentado é o do modelo.</p>:null)}
-          {chipCalendar.applies&&<p className="mb-3 text-sm text-accent">{chipCalendar.slots.find(x=>x.event===fromEvent)?.label??"Guardar chips"} · {chipCalendar.note}</p>}
           {/* ═══ O ONZE. ═══
               A app dizia quem comprar e quem capitanear, e nunca dizia
               QUEM ALINHA. O plantel são quinze e jogam onze: escolher os
@@ -1200,19 +1209,24 @@ export default async function Home({
               deixada inteiramente ao utilizador — apesar de o modelo já a
               calcular internamente para avaliar as transferências. Mais um
               caso de peça construída e não ligada ao ecrã. */}
-          <div className="mb-5 border-b border-border pb-4">
+          <div id="onze" tabIndex={-1} className="scroll-mt-32 mb-5 border-b border-border pb-4">
             <p className="eyebrow mb-2 text-text-muted">
               O teu onze — quem alinha e quem fica no banco
             </p>
             <PitchView
-              starters={transferAdvice.recommended?.xi ?? starters}
-              bench={transferAdvice.recommended?.bench ?? bench}
+              starters={advisedPlan?.xi ?? starters}
+              bench={advisedPlan?.bench ?? bench}
               captainId={decisionCaptain?.element.id}
               viceCaptainId={decisionVice?.element.id}
             />
 
           </div>
 
+          <details className="my-3 rounded-xl border border-border p-3"><summary>Fundamento, notícias e rivais</summary>
+          {teamId===Number(DEFAULT_TEAM_ID) && squadState.available && advisedPlan && <RecoveryPanel squads={publicSquads} xi={advisedPlan.xi} event={fromEvent} pool={scored} watched={[...ownedScored,...advisedPlan.squad]} now={nowMs}/>}
+          {!temporary&&(decision?.panel??(eligible?<p>IA temporariamente indisponível. O plano apresentado é o do modelo.</p>:null))}
+          {chipCalendar.applies&&<p className="mb-3 text-sm text-accent">{chipCalendar.slots.find(x=>x.event===fromEvent)?.label??"Guardar chips"} · {chipCalendar.note}</p>}
+          </details>
           <details className="mb-4 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-semibold">Comparar capitães e planear chips</summary>
           {!selected&&<DeferralPanel plan={deferral} />}
 
@@ -1224,7 +1238,7 @@ export default async function Home({
               A braçadeira — candidatos e a aposta que representam
             </p>
             <CaptainShortlist
-              starters={transferAdvice.recommended?.xi ?? starters}
+              starters={advisedPlan?.xi ?? starters}
               captainId={decisionCaptain?.element.id ?? null}
               viceId={decisionVice?.element.id ?? null}
               beta={outlook.posture.beta}
@@ -1265,7 +1279,7 @@ export default async function Home({
 
           <DecisionConfirmationPanel event={fromEvent} teamId={teamId}
             captain={decisionCaptain?.element.web_name ?? null}
-            moves={(transferAdvice.recommended?.moves ?? []).map(
+            moves={(advisedPlan?.moves ?? []).map(
               m => m.out.element.web_name + " → " + m.in.element.web_name
             )} />
 
@@ -1291,7 +1305,7 @@ export default async function Home({
 
           </details>
           <a className="mt-4 inline-block rounded-lg border border-accent px-4 py-3 text-sm font-semibold text-accent"
-             href={viewHref(teamId, "simular", { chip: "wildcard", perfil: wildcardProfile }) + "#cenarios"}>
+             href={viewHref(teamId,"simular")+"#laboratorio"}>
             Abrir laboratório de cenários — Wildcard, Free Hit e transferências
           </a>
         </Section>
@@ -1383,6 +1397,7 @@ export default async function Home({
         </>)}
         {view === "simular" && (<>
           <TierHeading label="Simular" note="escolhe uma opção e vê a equipa" />
+          {advisedPlan&&baseline.hold&&<CompareNow plan={advisedPlan} hold={baseline.hold} chip={advisedChip}/>}
           <Section id="laboratorio" title="Experimentar outro plano"
             eyebrow="Sem alterar a tua equipa FPL">
             <div className="mb-4 flex flex-wrap gap-2">
@@ -1401,7 +1416,7 @@ export default async function Home({
                 event:fromEvent,
                 teamName:squadState.entryName ?? "Equipa "+teamId,
                 recommendation:decisionHeadline,
-                recommendedMoveNames:(transferAdvice.recommended?.moves??[])
+                recommendedMoveNames:(advisedPlan?.moves??[])
                   .map(m=>m.out.element.web_name+" → "+m.in.element.web_name),
                 gainVsHold:transferAdvice.recommended?.netGainVsHold??0,
                 requiredEdge:transferAdvice.recommended?.requiredEdge??0,
@@ -1501,7 +1516,7 @@ export default async function Home({
             <LongReview events={bootstrap.events} positions={new Map(bootstrap.elements.map(e=>[e.id,e.element_type]))}/>
             <WeeklyAudit events={bootstrap.events} positions={new Map(bootstrap.elements.map(e=>[e.id,e.element_type]))}/>
           </Suspense>}
-          {wildcardEvidence && <WildcardEvidence {...wildcardEvidence} />}
+          {wildcardEvidence && <details><summary>Wildcard · teste independente</summary><WildcardEvidence {...wildcardEvidence} /></details>}
 
         {/* ================= 2. revisão da jornada ================= */}
         <Section

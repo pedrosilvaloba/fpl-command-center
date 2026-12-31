@@ -8,6 +8,9 @@ export default function DecisionConfirmationPanel({event,teamId,captain,moves}:{
 }){
   const key="fpl:confirmed:"+teamId+":"+event;
   const [entry,setEntry]=useState<Confirmation|null>(null);
+  const [actual,setActual]=useState("");
+  const [ownCaptain,setOwnCaptain]=useState("");
+  const [error,setError]=useState("");
   const [note,setNote]=useState("");
   const fileInput=useRef<HTMLInputElement>(null);
   const [backupMessage,setBackupMessage]=useState("");
@@ -19,9 +22,11 @@ export default function DecisionConfirmationPanel({event,teamId,captain,moves}:{
     }catch{/* no persistence permission */}
   },[key]);
   const save=(action:Confirmation["action"])=>{
-    const result:Confirmation={event,teamId,at:new Date().toISOString(),action,
-      note:note.slice(0,250),captain,transfers:moves,source:"self-reported-local"};
-    try{window.localStorage.setItem(key,JSON.stringify(result));}catch{/* local-only */}
+    if(action==="different"&&!ownCaptain.trim()&&!actual.trim()){setError("Indica o capitão ou as trocas que fizeste.");return}
+    const result:Confirmation & {proposal:{captain:string|null;transfers:string[]}}={event,teamId,at:new Date().toISOString(),action,
+      note:note.slice(0,250),proposal:{captain,transfers:moves},captain:action==="followed"?captain:ownCaptain.trim()||null,transfers:action==="followed"?moves:action==="no-action"?[]:actual.split(",").map(x=>x.trim()).filter(Boolean),source:"self-reported-local"};
+    try{window.localStorage.setItem(key,JSON.stringify(result));if(window.localStorage.getItem(key)!==JSON.stringify(result))throw Error();}catch{setError("Falhou a gravação neste dispositivo. Tenta novamente.");return}
+    setError("");
     setEntry(result);
   };
   const exportHistory=()=>{
@@ -59,6 +64,11 @@ export default function DecisionConfirmationPanel({event,teamId,captain,moves}:{
     <h3 className="text-sm font-semibold">O que decidiste realmente fazer na FPL?</h3>
     <p className="text-xs text-text-muted">Só para registo pessoal neste browser. Não executa transferências,
       não verifica automaticamente a ação e não altera os benchmarks do modelo.</p>
+    <details open={!!error||undefined}><summary>Editar o que fiz</summary>
+      <label className="block text-xs">Capitão escolhido<input className="block w-full p-2" value={ownCaptain} maxLength={100} onChange={e=>setOwnCaptain(e.target.value)}/></label>
+      <label className="block text-xs">Trocas separadas por vírgula<input className="block w-full p-2" value={actual} maxLength={500} onChange={e=>setActual(e.target.value)}/></label>
+    </details>
+    {error&&<p role="alert">{error}</p>}
     <div className="flex flex-wrap gap-2">
       <button type="button" onClick={()=>save("followed")} className="rounded-md border border-accent px-3 py-2 text-xs text-accent">
         Segui o plano
@@ -73,7 +83,7 @@ export default function DecisionConfirmationPanel({event,teamId,captain,moves}:{
     {entry && <p className="text-xs text-text-muted" aria-live="polite">
       Último registo: {new Date(entry.at).toLocaleString("pt-PT")} ·
       {" "}{entry.action==="followed"?"Segui o plano":entry.action==="different"?"Outra decisão":"Sem transferência"}.
-      É uma declaração tua, não uma confirmação da API FPL.
+      {entry.captain&&" Capitão · "+entry.captain} {entry.transfers.join(" · ")} · Declaração local.
     </p>}
     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
       <button type="button" onClick={exportHistory} className="rounded-md border border-border px-3 py-2 text-xs">

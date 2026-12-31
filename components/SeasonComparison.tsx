@@ -1,3 +1,4 @@
+import ThirdResults from "./ThirdResults";
 import Study26 from "./Study26";
 import ReplayResults from "./ReplayResults";
 import {getEntryHistory} from "@/lib/fpl-client";
@@ -18,7 +19,7 @@ export default async function SeasonComparison({history,events}:{history:Decisio
    return {gw:h.event,closed:e?.finished,real,recorded,chip:data.chips.find(c=>c.event===h.event)?.name};
  });
  const closed=rows.filter(r=>r.closed),paired=closed.filter(r=>r.recorded!=null);
- return <><Study26/><ReplayResults/><section id="historico18" className="space-y-2 rounded-xl border border-border p-4 text-sm">
+ return <><ThirdResults/><details><summary>Arquivo · versões anteriores</summary><Study26/><ReplayResults/></details><section id="historico18" className="space-y-2 rounded-xl border border-border p-4 text-sm">
  <strong>J1–18 · resultados e conselhos da época</strong>
  <p>{closed.length} jornadas fechadas · {closed.reduce((n,r)=>n+r.real,0)} pontos teus após penalizações.</p>
  <p>Nas {paired.length} jornadas com conselho verificado · Tu {paired.reduce((n,r)=>n+r.real,0)} · Modelo da época {paired.reduce((n,r)=>n+(r.recorded??0),0)}</p>

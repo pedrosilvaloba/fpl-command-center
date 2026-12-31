@@ -29,6 +29,7 @@ export default async function Study26(){
  if(!rows.every((r,i)=>r&&r.g===i+1&&old[i]?.real===r.real))return <p>Comparação incompleta.</p>;
  const checks=await inspectStudy(rows).catch(()=>[]);
  const closed=await settle(old[17],rows[17]).catch(()=>false);
+ if(closed)checks.splice(13);
  const table=(n:number)=>{
  const sum=(a:(Outcome|Row)[],k:typeof keys[number])=>a.slice(0,n).reduce((s,r)=>s+r[k].pts,0);
  const actual=rows.slice(0,n).reduce((s,r)=>s+r.real,0);
@@ -36,12 +37,12 @@ export default async function Study26(){
  <table className="w-full text-right tabular-nums text-xs"><thead><tr><th className="text-left">Estratégia</th><th>Antes</th><th>Agora</th><th>Δ</th><th>vs. tu</th></tr></thead>
  <tbody>{keys.map((k,i)=>{const a=sum(old,k),b=sum(rows,k);return <tr key={k}><td className="text-left">{labels[i]}</td><td>{a}</td><td>{b}</td><td>{delta(b-a)}</td><td>{delta(b-actual)}</td></tr>})}</tbody></table></>};
  return <section id="estudo26" className="space-y-3 rounded-xl border border-accent/50 p-4 text-sm">
- <strong className="text-accent">Antes e depois · 18 jornadas</strong>
+ <strong className="text-accent">Versões 1 e 2 · 18 jornadas</strong>
  {table(18)}{!closed&&table(17)}
  <p className="text-xs">Mesmos dados históricos e custos. Gestão livre a partir de £100 M. As duas versões foram simuladas após os jogos. Não havia arquivo completo de notícias, odds ou decisões dos adversários. Este teste não mede o efeito dessas fontes.</p>
- {checks.length===18&&<details className="text-xs"><summary className="cursor-pointer">Auditoria · 72 onzes e impacto das compras</summary>
+ {checks.length>=13&&<details className="text-xs"><summary className="cursor-pointer">Auditoria · 72 onzes e impacto das compras</summary>
  <p className="my-2">J1–17 · pontos extra da braçadeira, incluindo Triple Captain. Tu {checks.slice(0,17).reduce((n,r)=>n+r.realArm,0)} · IA com os teus 15 {checks.slice(0,17).reduce((n,r)=>n+r.fixedArm,0)} · IA livre {checks.slice(0,17).reduce((n,r)=>n+r.arm,0)}.</p>
- <p>Gestão livre · pontos de quem entrou menos quem saiu após custos, incluindo suplentes. Janela fixa, mesmo com transferências posteriores. As janelas sobrepõem-se. Não somar os ganhos. A fotografia da J18 é provisória.</p>
+ <p>Gestão livre · pontos de quem entrou menos quem saiu após custos, incluindo suplentes. Janela fixa, mesmo com transferências posteriores. As janelas sobrepõem-se. Não somar os ganhos. Após o fecho da J18, só se mostram janelas já verificadas até à J17.</p>
  <table className="w-full text-right tabular-nums"><thead><tr><th>J</th><th>Trocas</th><th>1 J</th><th>3 J</th><th>5 J</th></tr></thead><tbody>
  {checks.filter(x=>x.transfers).map(x=><tr key={x.g}><td>{x.g}</td><td>{x.transfers}</td>{x.windows.map((v,j)=><td key={j}>{v===null?"—":delta(v)}</td>)}</tr>)}</tbody></table>
  </details>}

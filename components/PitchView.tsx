@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import type { ScoredPlayer } from "@/lib/recommend";
+import {profile} from "@/lib/football";
 import ClubKit from "./ClubKit";
 
 /**
@@ -46,7 +47,7 @@ function PlayerChip({
   return (
     <button type="button" onClick={onSelect} aria-expanded={selected}
       aria-label={`Analisar ${player.element.web_name}: ${player.expectedPointsNext.toFixed(1)} pontos esperados`}
-      className={`relative flex w-[60px] flex-col items-center gap-0.5 rounded-md outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent sm:w-[76px] ${selected ? "ring-2 ring-accent" : ""}`}>
+      className={`relative flex min-w-0 w-[60px] max-w-full flex-col items-center gap-0.5 rounded-md outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent sm:w-[76px] ${selected ? "ring-2 ring-accent" : ""}`}>
       {badge && (
         <span
           className={`absolute -top-1 right-1 z-10 flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
@@ -152,7 +153,7 @@ export default function PitchView({
           {rows.map((row) => (
             <div
               key={row.type}
-              className="flex flex-wrap items-start justify-center gap-x-2 gap-y-2.5 sm:gap-x-4"
+              className="flex flex-nowrap items-start justify-center gap-x-1 sm:gap-x-3"
             >
               {row.players.map((p) => (
                 <PlayerChip
@@ -174,7 +175,7 @@ export default function PitchView({
           <p className="mb-2 text-center eyebrow text-text-muted">
             Banco
           </p>
-          <div className="flex flex-wrap items-start justify-center gap-x-2 gap-y-2.5 sm:gap-x-4">
+          <div className="flex flex-nowrap items-start justify-center gap-x-1 sm:gap-x-3">
             {bench.map((p, i) => (
               <div key={p.element.id} className="flex flex-col items-center gap-1">
                 <PlayerChip player={p} metric={metric}
@@ -208,6 +209,13 @@ export default function PitchView({
               <p className="font-mono font-semibold">{selectedPlayer.expectedMinutesNext?.toFixed(0) ?? "—"}</p></div>
             <div><p className="text-xs text-text-muted">Prob. participar</p>
               <p className="font-mono font-semibold">{Math.round(selectedPlayer.pPlay * 100)}%</p></div>
+          </div>
+          <div className="my-3 text-xs leading-relaxed">
+            <strong>{profile(selectedPlayer).role} · estimativa estatística</strong>
+            <p>{selectedPlayer.element.minutes} min · {selectedPlayer.element.goals_scored} golos · {selectedPlayer.element.assists} assistências</p>
+            <p>Por 90 min · xG {profile(selectedPlayer).xG90??"—"} · xA {profile(selectedPlayer).xA90??"—"}</p>
+            <p>Principais fontes de pontos · {Object.entries({golos:selectedPlayer.breakdown.goals,assistências:selectedPlayer.breakdown.assists,"baliza inviolada":selectedPlayer.breakdown.cleanSheet,"ações defensivas":selectedPlayer.breakdown.defensiveContribution,defesas:selectedPlayer.breakdown.saves,bónus:selectedPlayer.breakdown.bonus}).filter(([,n])=>n>0).sort((a,b)=>b[1]-a[1]).slice(0,2).map(([k])=>k).join(" e ")||"sem dados"}</p>
+            <p>{selectedPlayer.element.penalties_order===1?"Primeira opção em penáltis · ":""}{selectedPlayer.element.corners_and_indirect_freekicks_order===1?"Cantos e livres indiretos · ":""}Titularidade prevista {Math.round(100*(selectedPlayer.pStart??0))}%</p>
           </div>
           {selectedPlayer.element.news && <p className="mt-3 text-xs text-warn">{selectedPlayer.element.news}</p>}
           {(selectedPlayer.reasons ?? []).length > 0 && (
