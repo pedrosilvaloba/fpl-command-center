@@ -89,7 +89,8 @@ const data6=[.1,.1,.1,.4,.4,.4].map(expected_goals=>({minutes:90,expected_goals,
 assert.equal(evidence(data6,3).trend,"Mais ocasiões de finalização");
 assert.equal(evidence(data6.slice(-3),3).trend,"Amostra insuficiente");
 assert.equal(evidence(data6.map(x=>({...x,expected_assists:undefined})),3).last.xA,null);
-import {assessPlan as assessBundle,adjudicate as verdict26,legal as legal26} from "../lib/decisionGate";
+import {risk19,allow19} from "../lib/risk19";
+import {compareFreePlans,assessPlan as assessBundle,adjudicate as verdict26,legal as legal26} from "../lib/decisionGate";
 {
  const players=Array.from({length:15},(_,j)=>({element:{id:j+1,element_type:[1,2,2,2,2,3,3,3,3,4,4,1,2,3,4][j]},expectedPoints:20,expectedPointsNext:4,expectedMinutesNext:80,pPlay:1}));
  const hold={key:"manter",moves:[],transfers:0,bankAfterM:1,feasible:true,xi:players.slice(0,11),bench:players.slice(11),squad:players,captain:players[9],viceCaptain:players[10],requiredEdge:0,hitCost:0,netGainVsHold:0} as unknown as TransferPlan;
@@ -126,6 +127,30 @@ import {assessPlan as assessBundle,adjudicate as verdict26,legal as legal26} fro
  assert.equal(verdict26(hold,hold,model,model,proof,0).accept,false);
  const leader={...good,captain:good.xi[1],viceCaptain:good.captain};
  assert.equal(assessBundle(leader,hold,no,no,1).score,12);
+ const sample={gain:6.84,today:2,loss:4.38,recovery:0,free:3,moves:1,hit:0,played:18};
+ const risk=risk19(sample);
+ assert.equal(risk.ok,true);
+ assert.equal(risk.margin,3.46);
+ assert.ok(risk.downside<risk.margin&&risk.expected>risk.margin);
+ assert.equal(risk19({...sample,free:1}).margin,4.94);
+ assert.equal(risk19({...sample,free:5}).reserve,0);
+ assert.equal(risk19({...sample,hit:4,free:0}).ok,false);
+ assert.equal(risk19({...sample,gain:2}).ok,false);
+ assert.equal(risk19({...sample,gain:NaN}).ok,false);
+ assert.equal(allow19(.25,false,true),true);
+ assert.equal(allow19(.2,false,true),false);
+ assert.equal(allow19(-.2,true,true),true);
+ assert.equal(allow19(-.3,true,true),false);
+ assert.equal(allow19(5,true,false),false);
+ const judge=(p:TransferPlan)=>assessBundle(p,hold,no,no,3,18);
+ const decision=compareFreePlans(hold,[trade(22),null,trade(26)],3,judge);
+ assert.equal(decision.rows.length,4);
+ assert.deepEqual(decision.rows.map(x=>x.left),[4,3,2,1]);
+ assert.equal(decision.rows[2].best,null);
+ assert.equal(decision.winner?.plan.moves.length,1);
+ assert.equal(verdict26(hold,good,judge(hold),judge(good),[],9,"Troca melhora cinco jornadas, com minutos estáveis.").accept,true);
+ assert.equal(verdict26(hold,good,judge(hold),judge(good),[],9,"").accept,false);
+ console.log("Dynamic FT margins, scenario risk and AI autonomy passed");
  console.log("Joint audit: transfers, captain, chip opportunity cost and evidence passed");
 }
 
@@ -161,4 +186,22 @@ import type {Choice} from "../lib/agentChoice";
   assert.equal(rebind(saved,entries,[articleKey({...article,title:"Update"})]),null);
   assert.equal(rebind(saved,entries.slice(0,1),[source]),null);
   console.log("Live AI review: quota windows, UTC rollover, plan identity and citations passed");
+}
+import {exactFreeCandidates} from "../lib/transferplan";
+import {EMPTY_SQUAD_STATE} from "../lib/squadstate";
+{
+ const positions=[1,1,2,2,2,2,2,3,3,3,3,3,4,4,4,2,3,4];
+ const pool=positions.map((type,i)=>({
+   element:{id:i+1,element_type:type,team:i+1,status:"a",web_name:"Jogador "+i,minutes:1500,selected_by_percent:"10"},
+   team:{id:i+1},priceM:6,pPlay:1,expectedPoints:i===16?30:i<15?20:17,expectedPointsNext:i===16?6:i<15?4:3.4,
+   formNum:3,fixtureAvgDifficulty:3,expectedGoalsFor:1.5,cleanSheetProbability:.3,ceilingGI:1,floorGI:0,
+   ownershipPct:10,individualExpectedGI:.4,modelTrust:1,expectedMinutesNext:85
+ })) as unknown as TransferPlan["squad"];
+ const state={...EMPTY_SQUAD_STATE,available:true,squadValueM:90,totalBudgetM:90,bankM:0,freeTransfers:3,
+   owned:pool.slice(0,15).map(p=>({elementId:p.element.id,priceM:6,sellingPriceM:6,wasStarter:false,wasCaptain:false,wasViceCaptain:false}))};
+ const menus=exactFreeCandidates(pool,state,{currentEvent:19});
+ assert.deepEqual(menus.map(x=>x?.moves.length),[0,1,2,3]);
+ assert.ok(menus.every(x=>x?.bankAfterM===0&&x.hitCost===0));
+ assert.deepEqual(exactFreeCandidates(pool.slice(0,15),state).slice(1),[null,null,null]);
+ console.log("Exact 0/1/2/3 transfer menus passed");
 }

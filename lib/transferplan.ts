@@ -513,6 +513,8 @@ export interface TransferAdvice {
   hold: TransferPlan | null;
   plans: TransferPlan[];
   smallerPlans?: TransferPlan[];
+  /** Indexed by exact number of free transfers. Null means no validated plan for that count. */
+  byTransferCount?: (TransferPlan | null)[];
   recommended: TransferPlan | null;
   wildcard: WildcardSignal | null;
   /** "E se eu jogasse o chip X esta semana?" — sempre calculado, mesmo
@@ -566,6 +568,8 @@ interface SolveOptions {
   costM: Map<number, number>;
   budgetM: number;
   maxTransfers: number;
+  /** Require exactly maxTransfers new players instead of treating it as a ceiling. */
+  exactTransfers?: boolean;
   freeTransfers: number;
   allowHits: boolean;
   beta: number;
@@ -583,6 +587,8 @@ interface SolveOptions {
 export function solveSquad(opts: SolveOptions): ScoredPlayer[] | null {
   const { pool, ownedIds, costM, budgetM, maxTransfers, freeTransfers, allowHits, beta, retention } =
     opts;
+  if (opts.exactTransfers && (!Number.isInteger(maxTransfers) || maxTransfers < 0 ||
+      maxTransfers > SQUAD_SIZE || (!allowHits && maxTransfers > freeTransfers))) return null;
   const clubIds = Array.from(new Set(pool.map((p) => p.team.id)));
 
   // Positional anchors for the shrinkage below, computed once per solve.
@@ -608,6 +614,7 @@ export function solveSquad(opts: SolveOptions): ScoredPlayer[] | null {
     // At least this many of the current squad must survive.
     kept: { min: Math.max(0, SQUAD_SIZE - maxTransfers) },
   };
+  if (opts.exactTransfers) constraints.kept.max = SQUAD_SIZE - maxTransfers;
   for (const clubId of clubIds) constraints[`club_${clubId}`] = { max: 3 };
 
   for (const p of pool) {
@@ -663,7 +670,8 @@ export function solveSquad(opts: SolveOptions): ScoredPlayer[] | null {
   // charge is waived once the bank is full, where the marginal transfer
   // genuinely is free because it would otherwise be forfeited.
   const perTransferCost = freeTransfers >= 5 ? 0 : FT_OPTION_VALUE;
-  if (perTransferCost > 0) {
+  // With a fixed count this term is constant. makePlan still prices it for comparison.
+  if (perTransferCost > 0 && !opts.exactTransfers) {
     constraints.transferbound = { min: SQUAD_SIZE };
     // Em unidades do objetivo — ver planObjective.
     variables.transfers = {
@@ -714,6 +722,8 @@ export function solveSquad(opts: SolveOptions): ScoredPlayer[] | null {
       if (Math.round(Number(result[varId] ?? 0)) === 1) squad.push(player);
     }
     if (squad.length !== SQUAD_SIZE) return null;
+    if (opts.exactTransfers &&
+        squad.filter(p => !ownedIds.has(p.element.id)).length !== maxTransfers) return null;
 
     // The solver's `feasible` flag is not trustworthy on larger models — it
     // has been observed returning a squad over budget and calling it optimal
@@ -842,12 +852,83 @@ export function makePlan(
 // Entry point
 // --------------------------------------------------------------------------
 
+/** Independent free-transfer frontier for live advice and archived replays.
+ * The old "up to N" solves can all return the same single transfer. Constrain
+ * the retained squad size here, including when the best N-move plan loses.
+ * A missing count is never silently replaced by the plan for another count.
+ */
+export function exactFreeCandidates(
+  scored: ScoredPlayer[],
+  state: SquadState,
+  opts: { currentEvent?: number; beta?: number; likelyRisers?: number[]; likelyFallers?: number[] } = {}
+): (TransferPlan | null)[] {
+  const free = state.freeTransfers;
+  if (!state.available || state.owned.length !== SQUAD_SIZE ||
+      !Number.isInteger(free) || free < 0 || !Number.isFinite(state.bankM) ||
+      !Number.isFinite(state.totalBudgetM)) return [];
+  const byId = new Map(scored.map(p => [p.element.id, p]));
+  const costM = new Map(state.owned.map(p => [p.elementId, p.sellingPriceM]));
+  const ownedIds = new Set(costM.keys());
+  if (ownedIds.size !== SQUAD_SIZE ||
+      state.owned.some(o => !byId.has(o.elementId) || !Number.isFinite(o.sellingPriceM) || o.sellingPriceM < 0)) return [];
+  const owned = state.owned.map(o => byId.get(o.elementId)!);
+  if ([1, 2, 3, 4].some(pos => owned.filter(p => p.element.element_type === pos).length !== NEED[pos])) return [];
+  const budgetM = Math.min(state.totalBudgetM, state.bankM + state.owned.reduce((v,o) => v + o.sellingPriceM, 0));
+  const budget = { ...state, totalBudgetM: budgetM };
+  const beta = opts.beta ?? 0;
+  const risers = new Set(opts.likelyRisers), fallers = new Set(opts.likelyFallers);
+  const played = Math.max(0, (opts.currentEvent ?? 20) - 1);
+  const hold = makePlan("manter", "Guardar transferências", owned, owned, budget, costM, beta, risers, fallers);
+  const plans: (TransferPlan | null)[] = [hold];
+  if (!free) return plans;
+
+  // Keep the owner's full squad, including injuries. Exclude unavailable buys.
+  const pool = [...owned];
+  const market = [...byId.values()].filter(p => !ownedIds.has(p.element.id) &&
+    p.pPlay > 0 && p.element.chance_of_playing_next_round !== 0 &&
+    p.element.status !== "u" && Number.isFinite(p.priceM) && p.priceM > 0);
+  for (const pos of [1, 2, 3, 4]) {
+    const candidates = market.filter(p => p.element.element_type === pos);
+    const best = candidates.sort((a,b) => strategicValue(b,beta) - strategicValue(a,beta)).slice(0, CANDIDATES_PER_POSITION);
+    const next = candidates.sort((a,b) => strategicValueNext(b,beta) - strategicValueNext(a,beta)).slice(0, 8);
+    const cheap = candidates.sort((a,b) => a.priceM - b.priceM).slice(0, CHEAP_ENABLERS_PER_POSITION);
+    pool.push(...new Set([...best, ...next, ...cheap]));
+  }
+  for (let count = 1; count <= Math.min(5, free); count++) {
+    const squad = solveSquad({
+      pool, ownedIds, costM, budgetM, beta, freeTransfers:free, maxTransfers:count,
+      allowHits:false, exactTransfers:true, retention:0,
+    });
+    if (!squad) { plans.push(null); continue; }
+    const label = count === 1 ? "1 transferência livre" : count + " transferências livres";
+    const p = makePlan("gratuitas", label, squad, owned, budget, costM, beta, risers, fallers);
+    if (p.moves.length !== count || p.hitCost !== 0 || !Number.isFinite(p.bankAfterM) || p.bankAfterM < 0 ||
+        p.moves.some(m => m.in.element.element_type !== m.out.element.element_type)) {
+      plans.push(null);
+      continue;
+    }
+    // At the cap only the first transfer is lost by waiting. Price the others.
+    if (free >= 5 && count > 1) {
+      p.netValue = Math.round(planObjective(squad, p.xi, beta, 0, count - 1, FT_OPTION_VALUE) * 10) / 10;
+    }
+    const raw = objectiveToWindowPoints(p.netValue - hold.netValue);
+    const {gain, capped} = decisionGain(p.xiWindowPoints, hold.xiWindowPoints, WINDOW_GAMEWEEKS);
+    p.netGainVsHold = Math.round(Math.min(raw, gain) * 10) / 10;
+    p.gainCapped = capped && gain < raw - 1e-9;
+    p.confidence = Math.round(planConfidence(p) * 1000) / 1000;
+    p.requiredEdge = decisionMargin(p.key, p.confidence, played, count);
+    plans.push(p);
+  }
+  return plans;
+}
+
 export function planTransfers(
   scored: ScoredPlayer[],
   state: SquadState,
   opts: {
     beta?: number;
     compareFreeSizes?: boolean;
+    exactFreeSizes?: boolean;
     /** Element ids flagged as likely to rise / fall in price today. */
     likelyRisers?: number[];
     likelyFallers?: number[];
@@ -1360,6 +1441,7 @@ export function planTransfers(
     hold,
     plans: ranked,
     smallerPlans,
+    ...(opts.exactFreeSizes ? {byTransferCount: exactFreeCandidates(scored, state, opts)} : {}),
     recommended,
     wildcard,
     scenarios,
