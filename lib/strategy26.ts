@@ -99,7 +99,7 @@ export function schedule(g:number,available:string[],projections:EventProjection
  for(const [j,chip] of available.entries()){
  if(!(mask&(1<<j)))continue;
  const score=utility(chip,weeks[i]),rest=solve(i+1,mask^(1<<j));
- if(score+rest.sum>best.sum)best={sum:score+rest.sum,rows:[{chip,event:weeks[i].event,score:rnd(score)},...rest.rows]};
+ if(score+rest.sum>best.sum||(score+rest.sum===best.sum&&rest.rows.length+1>best.rows.length))best={sum:score+rest.sum,rows:[{chip,event:weeks[i].event,score:rnd(score)},...rest.rows]};
  }
  cache.set(key,best);return best;
  }
