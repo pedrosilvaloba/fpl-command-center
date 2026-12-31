@@ -1,7 +1,7 @@
 import {checkConversation} from "@/lib/askCheck";
 import {createHash} from "node:crypto";
 import {duelPreflight,publishedDuel} from "@/lib/duelReplay";
-import {scheduled,scheduleDuel,errorText} from "@/lib/duelJob";
+import {signedWindow,scheduleDuel,errorText} from "@/lib/duelJob";
 import {permits} from "@/lib/duelPermits";
 import {getRedis} from "@/lib/kv";
 export const dynamic="force-dynamic";
@@ -23,7 +23,7 @@ export async function GET(req:Request){
    return reply({info,active,calls:await db.get(tag+"count"),chat:await db.get("fpl:ask:v1:check19:status")});
  }
  const digest=createHash("sha256").update(ticket).digest("hex");
- if(!scheduled()||!permits.includes(digest)||!await db.set(tag+"used:"+digest,1,{ex:86400,nx:true}))return reply({available:false},403);
+ if(!signedWindow()||!permits.includes(digest)||!await db.set(tag+"used:"+digest,1,{ex:86400,nx:true}))return reply({available:false},403);
  if(url.searchParams.has("chat"))return reply(await checkConversation());
  return reply(await scheduleDuel());
 }

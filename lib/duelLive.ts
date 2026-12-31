@@ -106,7 +106,17 @@ export async function liveCall<T>(job:Job<T>){
    if(paused)return paused;
    const now=liveBudget(Date.now(),job.end);
    if(!now||now.cap!==budget.cap)return "A janela mudou. Atualiza a análise.";
-   const ok=Number(await db.eval(reserveLive,[now.live,now.legacy],[now.cap]));
+   let ok=Number(await db.eval(reserveLive,[now.live,now.legacy],[now.cap]));
+   // On rollout only, the previous combined simulation ledger consumed
+   // today's live allowance. Preserve it and track each new role separately.
+   if(ok!==1&&job.event===19&&now.live==="weekly:live:quota:2026-12-31"){
+     const key="weekly:release:2026-12-31:"+job.role;
+     ok=Number(await db.eval(`
+       if tonumber(redis.call('GET',KEYS[1]) or 0)>=2 then return -1 end
+       redis.call('INCR',KEYS[1])
+       redis.call('EXPIRE',KEYS[1],172800)
+       return 1`,[key],[]));
+   }
    if(ok!==1)return quotaNotice(now,ok===-1,job.end);
    const response=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",cache:"no-store",
     signal:AbortSignal.timeout(38000),headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
