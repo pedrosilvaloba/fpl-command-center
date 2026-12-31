@@ -1,6 +1,6 @@
 import {randomUUID} from "node:crypto";
 import {getRedis} from "./kv";
-import {liveBudget,quotaNotice,unlockReview,fingerprint} from "./liveReview";
+import {liveBudget,quotaNotice,unlockReview,fingerprint,reserveLive} from "./liveReview";
 import {blindOrder} from "./duel";
 import {makePlan,type TransferPlan} from "./transferplan";
 import {isValidSquad,type ScoredPlayer} from "./recommend";
@@ -33,7 +33,7 @@ export function selectionSchema(menu:RosterMenu,chips:string[]){
  const integer={type:"integer"};
  const properties={choice:{type:"string",enum:menu.map(m=>m.option.choice)},
   swaps:{type:"array",items:{type:"object",additionalProperties:false,required:["sell","buy"],properties:{sell:integer,buy:integer}}},
-  bench:{type:"array",items:integer},captain:integer,vice:integer,
+  bench:{type:"array",minItems:4,maxItems:4,items:integer},captain:integer,vice:integer,
   chip:{type:"string",enum:["auto","esperar",...chips.filter(ch=>["freehit","bboost","3xc"].includes(ch))]},
   refs:{type:"array",items:integer},reason:{type:"string"},armband:{type:"string"},risk:{type:"string"},check:{type:"string"}};
  return {type:"object",additionalProperties:false,required:Object.keys(properties),properties};
@@ -72,25 +72,7 @@ export function lineFor(lab:Context,menu:RosterMenu,pick:Selection){
  return {id:pick.choice,plan,captain,vice};
 }
 
-// Both roles draw from the live daily ledger. Only the original J19 migration
-// day with its already exhausted shared counter has a one-off two-call grant.
-export const reserveDuel=`
-local used=tonumber(redis.call('GET',KEYS[1]) or 0)
-local old=tonumber(redis.call('GET',KEYS[2]) or 0)
-local cap=tonumber(ARGV[1])
-if used+old>=cap then
- if old>=cap and ARGV[2]=='1' and redis.call('SET',KEYS[3],1,'NX','EX',172800) then
-  redis.call('INCR',KEYS[1])
-  redis.call('EXPIRE',KEYS[1],172800)
-  return 1
- end
- if used+old>=20 then return -1 end
- return 0
-end
-redis.call('INCR',KEYS[1])
-redis.call('EXPIRE',KEYS[1],172800)
-return 1`;
-
+// Both roles share the forecast ledger and its protected deadline windows.
 type Job<T>={role:"analyst"|"judge";end:number;event:number;signature:string;system:string;data:unknown;schema:object;read:(raw:unknown)=>T|null};
 type Cached<T>={answer:T;tokens:number;at:number};
 export async function liveCall<T>(job:Job<T>){
@@ -124,8 +106,7 @@ export async function liveCall<T>(job:Job<T>){
    if(paused)return paused;
    const now=liveBudget(Date.now(),job.end);
    if(!now||now.cap!==budget.cap)return "A janela mudou. Atualiza a análise.";
-   const launch=job.event===19&&now.live==="weekly:live:quota:2026-12-31";
-   const ok=Number(await db.eval(reserveDuel,[now.live,now.legacy,prefix+":launch"],[now.cap,launch?"1":"0"]));
+   const ok=Number(await db.eval(reserveLive,[now.live,now.legacy],[now.cap]));
    if(ok!==1)return quotaNotice(now,ok===-1,job.end);
    const response=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",cache:"no-store",
     signal:AbortSignal.timeout(38000),headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},

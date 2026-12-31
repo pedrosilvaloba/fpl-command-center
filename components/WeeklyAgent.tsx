@@ -174,12 +174,14 @@ export default async function decideWeekly(i:Input){
     noticias:editorial,titulos:evidenceArticles.map(({a},n)=>[n+1,a.source,a.publishedAt,a.title.slice(0,170)])};
   const data={...facts,opcoes:available,jogadores:roster};
   const signature=fingerprint([model,facts,available,evidenceArticles.map(x=>articleKey(x.a)),
-    roster.filter(p=>covered.has(p.id))]);
+    roster]);
   const result=await liveCall({role:"analyst",end,event:i.event,signature,system:analystSystem,data,
     schema:selectionSchema(menu,chips),read:(value):BlindReport|null=>{
       const v=value as BlindReport;
       const brief=validBrief(v,evidenceArticles.length,available.map(o=>o.choice));
-      if(!brief||!Array.isArray(v.bench)||!Array.isArray(v.swaps))return null;
+      if(!brief||!Array.isArray(v.bench)||!Array.isArray(v.swaps)||
+        v.swaps.some(x=>!x||!roster.some(p=>p.id===x.buy))||
+        !["auto","esperar",...chips].includes(v.chip)||!lineFor(lab,menu,v))return null;
       return {...v,...brief};
     }}).catch(()=>"Analista indisponível · modelo ativo");
   const answer=typeof result==="string"?null:result.answer;
@@ -216,7 +218,7 @@ export default async function decideWeekly(i:Input){
   const same=!!pair&&pair.A.chip===pair.B.chip&&pair.A.capitao===pair.B.capitao&&pair.A.vice===pair.B.vice&&
     pair.A.xi.join()===pair.B.xi.join()&&pair.A.banco.join()===pair.B.banco.join();
   const accepted=!!(pair&&vote&&vote.side===pair.analystSide&&!same);
-  const winner=same?"Consenso":accepted?"Analista independente":"Modelo matemático";
+  const winner=same&&vote?"Consenso":accepted?"Analista independente":"Modelo matemático";
   const reason=vote?winner+" · "+vote.reason:typeof judge==="string"?judge+" · prevalece o modelo.":review?.reason||"Proposta inválida. Prevalece o modelo.";
   const gate=review?{accept:accepted,reason,delta:review.delta,source:winner,model:review.model,challenger:review.challenger}:undefined;
   const selected=candidate&&accepted&&review?.plan.captain&&review.plan.viceCaptain?
@@ -294,7 +296,7 @@ export default async function decideWeekly(i:Input){
       {adiar&&<p className="text-xs text-text-muted">Se esperares, terás até {adiar.livres} transferências livres. A simulação de adiar vale {adiar.ganhoAjustado5J} pts, dos quais {adiar.incluiBonusTeorico} são um bónus teórico por ter mais informação. Sem esse bónus, vale {adiar.semBonus} pts.</p>}
       <details><summary className="cursor-pointer">Comparar os {options.length} planos avaliados</summary>
         {options.map((o,n)=><p key={n} className="my-2 text-xs">
-          {candidates[n]===chosen?.plan?"Base da proposta da IA · ":""}{o.trocas.map(t=>t.join(" → ")).join(", ")||"Manter"} · J{i.event} {o.ganhoAgoraSemCap} pts sem capitão · 5 jornadas {o.ganhoModelo5J} pts · margem {o.margem5J} pts · horizontes {o.estrategia.horizontes.join("/")} J com onze refeito · {o.estrategia.ganhos.join(" / ")} pts · cenário adverso {o.stress.conjunto} pts
+          {!answer.swaps.length&&candidates[n]===chosen?.plan?"Base da proposta da IA · ":""}{o.trocas.map(t=>t.join(" → ")).join(", ")||"Manter"} · J{i.event} {o.ganhoAgoraSemCap} pts sem capitão · 5 jornadas {o.ganhoModelo5J} pts · margem {o.margem5J} pts · horizontes {o.estrategia.horizontes.join("/")} J com onze refeito · {o.estrategia.ganhos.join(" / ")} pts · cenário adverso {o.stress.conjunto} pts
         </p>)}
         {adiar&&<p className="text-xs">Hipótese para a próxima jornada · {adiar.hipotese.join(", ")} · preços e projeções de hoje</p>}
       </details>

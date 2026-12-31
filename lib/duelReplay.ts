@@ -224,3 +224,17 @@ export async function duelResults(){
      reasons:r.verdicts.map(v=>v.reason),counterarguments:r.verdicts.map(v=>v.counterargument),
      analystReasons:r.audit.map(x=>x.requested.reason),sides:r.sides,judgements:r.verdicts.map(v=>v.side)}))};
 }
+
+export async function publishedDuel(){
+ const db=getRedis();
+ if(!db)return null;
+ const key=tag+"scorecard";
+ const cached=await db.get<Awaited<ReturnType<typeof duelResults>>>(key);
+ if(cached?.closed&&cached.complete)return cached;
+ if(!await db.exists(at(18)))return null;
+ const result=await duelResults();
+ if(!result.complete||!result.closed||result.verified!==108||result.controlsVerified!==162||
+   result.proposalChecks!==54||result.missingPress.length||result.missingCohort.length)return null;
+ await db.set(key,result,{nx:true,ex:year});
+ return result;
+}

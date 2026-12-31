@@ -34,3 +34,26 @@ for (const invalid of [null, [], "inválido", {side:"A"}, {...answer,side:"C"}, 
   {...answer,counterargument:0}, {...answer,counterargument:answer.reason}, {...answer,reason:"x".repeat(501)},
   {...answer,reason:"https://example.com"}, {...answer,source:"X"}]) assert.equal(parseDuel(invalid),null);
 console.log("Blind review: fixed shuffle, ties, hidden attribution, balanced formats and structured decisions passed");
+
+import {lineFor,rosterMenu} from "../lib/duelLive";
+import type {Context} from "../lib/weeklyLab";
+import type {TransferPlan} from "../lib/transferplan";
+const squad=[1,1,2,2,2,2,2,3,3,3,3,3,4,4,4].map((element_type,i)=>({
+ element:{id:i+1,element_type,chance_of_playing_next_round:100},team:{id:i+1},
+ priceM:5,pPlay:1,expectedPointsNext:4,expectedPoints:20
+}));
+const hold={key:"manter",feasible:true,bankAfterM:1,squad,moves:[],transfers:0,hitCost:0,
+ xiWindowPoints:220} as unknown as TransferPlan;
+const context={hold,state:{freeTransfers:3,bankM:1,owned:squad.map(p=>({elementId:p.element.id,sellingPriceM:5}))},
+ pool:squad} as unknown as Context;
+const rosters=rosterMenu([hold,hold],"fixed");
+assert.equal(rosters.length,1);
+assert.deepEqual(Object.keys(rosters[0].option).sort(),["choice","custo","plantel","saldoM","trocas","wildcard"]);
+const pick={choice:rosters[0].option.choice,swaps:[],bench:[2,7,12,15],captain:13,vice:14,chip:"auto"};
+assert.equal(lineFor(context,rosters,pick)?.plan.xi.length,11);
+assert.deepEqual(lineFor(context,rosters,pick)?.plan.bench.map(x=>x.element.id),pick.bench);
+for(const invalid of [{bench:[2,7,7,15]},{bench:[2,3,4,5]},{bench:[2,7,12,999]},
+ {bench:[7,2,12,15]},{captain:15},{vice:13},{swaps:[{sell:999,buy:12}]},{choice:"inventada"}]){
+ assert.equal(lineFor(context,rosters,{...pick,...invalid}),undefined);
+}
+console.log("Live duel: neutral options, squad membership, captain, reserve goalkeeper and formation checks passed");

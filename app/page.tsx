@@ -846,6 +846,7 @@ export default async function Home({
     if(offer.moves.length)offer.requiredEdge=Math.max(offer.requiredEdge,
       offer.key==="wildcard"?baseline.wildcard?.requiredGain??Infinity:
       decisionMargin(offer.key,offer.confidence,fromEvent-1,offer.moves.length));
+    const requested=terms(offer,chip),referenceTerms=terms(ref);
     const challenger=evaluate(offer,h,chip);
     const model=evaluate(ref,h);
     if(challenger.scenario){offer.requiredEdge=challenger.scenario.margin;offer.netGainVsHold=challenger.gain;}
@@ -853,14 +854,19 @@ export default async function Home({
     // alternatives enter the anonymised comparison. Paid hits stay guarded.
     const finite=[challenger.today,challenger.score,challenger.gain,offer.netGainVsHold,offer.requiredEdge,
       ...offer.xi.map(x=>x.expectedPointsNext)].every(Number.isFinite);
-    const safe=finite&&legal(offer,h,squadState.freeTransfers)&&!offer.unguarded&&
+    const consistent=(!chip||chip==="auto"||(chip==="esperar"?requested.chip===null:chip===requested.chip))&&
+      requested.chip===challenger.chip&&referenceTerms.chip===model.chip;
+    // A Free Hit uses a separate, temporary XI. Never adjudicate it on
+    // permanent line-ups or approve a conflicting pair of chips.
+    const temporaryRoster=requested.chip==="freehit"||referenceTerms.chip==="freehit";
+    const safe=finite&&consistent&&!temporaryRoster&&legal(offer,h,squadState.freeTransfers)&&!offer.unguarded&&
       (offer.key==="wildcard")===(challenger.chip==="wildcard")&&
-      (!offer.hitCost||challenger.ok)&&!(challenger.chip==="freehit"&&offer.moves.length)&&
+      (!offer.hitCost||challenger.ok)&&
       (!chip||chip==="auto"||chip==="esperar"||squadState.chips.some(x=>x.name===chip&&x.remaining>0));
     const sameRoster=offer.squad.every(p=>ref.squad.some(x=>x.element.id===p.element.id));
     const delta=sameRoster?challenger.today-model.today+terms(offer,chip).edge-terms(ref).edge:
       (challenger.utility??challenger.score)-(model.utility??model.score);
-    return {safe,reason:safe?"":challenger.reason||"A proposta não cumpre as regras de plantel ou de chips.",
+    return {safe,reason:safe?"":temporaryRoster?"Free Hit exige um onze temporário. Prevalece o plano do modelo.":!consistent?"Chip incompatível com o calendário. Prevalece o modelo.":challenger.reason||"A proposta não cumpre as regras de plantel ou de chips.",
       delta,model,challenger,reference:ref,plan:offer,hold:h};
   };
   const eligible=standardView && upcomingEvent?.id===fromEvent && squadState.available &&
