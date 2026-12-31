@@ -148,7 +148,7 @@ function brief(c:C,opts:O[]){
 }
 export const resultKey=(g:number)=>prefix+(g===1?"locked:":"v2:")+g;
 export type Outcome=Awaited<ReturnType<typeof dry>>&{ai:ReturnType<typeof score>;managed:ReturnType<typeof score>;next:State;g:number};
-export async function play(g:number){
+export async function play(g:number,extra=false){
  const db=getRedis()!;
  if(!Number.isInteger(g)||g<1||g>18||process.env.VERCEL_ENV!=="production"||!process.env.OPENAI_API_KEY)throw Error("unavailable");
  const existing=await db.get<Outcome>(resultKey(g));
@@ -162,8 +162,8 @@ export async function play(g:number){
  const system="És o decisor semanal de Fantasy Premier League. Escolhe independentemente duas opções para maximizar pontos. A: só onze, banco e capitão nesta jornada com plantel e chip fixos, ignora saldo e livres. B: gere a época até J38. Podes contrariar a referência matemática (índice 0). Pondera forma, minutos, rotação, calendário refletido nas projeções, ganhos a cinco jornadas, custo e flexibilidade. Os chips disponíveis caducam no fim da J19, só um por semana. Free Hit reverte. Previsões iniciais incertas, evita reagir a um só jogo e gastar cedo sem ganho robusto. Não uses resultados externos. Jogadores=[ID, posição, previsão agora, previsão em 5 jornadas, minutos previstos, forma, minutos acumulados, preço em décimas]. Opções=[índice, chip, custo em pontos, livres seguintes, saldo em décimas, capitão, vice, onze, banco por ordem, projeção líquida agora incluindo capitão e chip, projeção do onze a 5 jornadas sem capitão, com penalização]. Escolhe um índice por equipa.";
  const data={jornada:g,livres:prev.free,plantelAnterior:Object.keys(prev.paid),chips:chips.filter(x=>!prev.used.includes(x)),A:brief(c,A),B:brief(c,B)};
  if(!await db.set(prefix+"busy:"+g,1,{nx:true,ex:90}))throw Error("busy");
- const quota="weekly:quota:"+new Date().toISOString().slice(0,10);
- const ok=await db.eval("local v=tonumber(redis.call('GET',KEYS[1]) or 0); if v>=20 then return 0 end; redis.call('INCR',KEYS[1]);redis.call('EXPIRE',KEYS[1],172800);return 1",[quota],[]);
+ const quota=extra?prefix+"extra-dec31":"weekly:quota:"+new Date().toISOString().slice(0,10);
+ const ok=await db.eval(`local v=tonumber(redis.call('GET',KEYS[1]) or 0); if v>=${extra?18:20} then return 0 end; redis.call('INCR',KEYS[1]);redis.call('EXPIRE',KEYS[1],604800);return 1`,[quota],[]);
  if(!ok){await db.del(prefix+"busy:"+g);throw Error("quota")}
  const prop=(opts:O[])=>({type:"integer",enum:opts.map((_,i)=>i)});
  const r=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",cache:"no-store",signal:AbortSignal.timeout(45000),
@@ -174,7 +174,7 @@ export async function play(g:number){
  const x=A[answer.A],y=B[answer.B];
  if(!x||!y)throw Error("invalid");
  const first=await db.get<Outcome>(prefix+"locked:"+g);
- const result={...math,g,ai:first?.ai??score(c,x),managed:score(c,y),next:y.state};
+ const result={...math,g,menus:[A.length,B.length,new Set(B.map(o=>Object.keys(o.state.paid).join(","))).size],ai:first?.ai??score(c,x),managed:score(c,y),next:y.state};
  await db.set(resultKey(g),result,{ex:31536000,nx:true});
  return result;
 }
