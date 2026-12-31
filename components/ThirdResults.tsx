@@ -10,7 +10,7 @@ export default async function ThirdResults(){
  return <section id="estudo3" className="scroll-mt-32 rounded-xl border border-accent/50 p-4 text-sm">
  <h2 className="text-xl font-bold">J1–18 · Tu {real} pts {closed?"":"· J18 provisória"}</h2>
  <p className="mb-3 text-xs">A · os teus 15 e chip reais. B · gestão livre desde a J1. C · recomeça a cada prazo com a tua equipa permanente antes das trocas.</p>
- <table className="w-full text-right tabular-nums text-xs"><thead><tr><th className="text-left">Estratégia</th><th>Anterior</th><th>Atual</th><th>Δ</th><th>vs. tu</th></tr></thead>
+ <table className="w-full text-right tabular-nums text-xs"><thead><tr><th className="text-left">Estratégia</th><th>Anterior</th><th>Estudo 3</th><th>Δ</th><th>vs. tu</th></tr></thead>
  <tbody>{columns.map((k,i)=>{
  const n=rows.reduce((s,x)=>s+x[k].pts,0);
  const prev=k==="fixed"||k==="ai"||k==="model"||k==="managed"?old.reduce((s,x)=>s+x[k].pts,0):null;
@@ -32,6 +32,6 @@ export default async function ThirdResults(){
  {columns.map((k,i)=>{const x=r[k];return <div key={k} className="my-3"><strong>{labels[i]} · {x.pts} pts · {x.chip||"sem chip"} · custo {x.hit}</strong><p>C {x.cap} · V {x.vice}</p>
  <p>Onze · {x.xi.join(", ")}</p><p>Banco · {x.bench.join(", ")}</p>
  {i>=2&&r.g>1&&!!x.buy.length&&<p>Saem {x.sell.join(", ")} · Entram {x.buy.join(", ")}</p>}</div>})}</details>)}</details>
- <p className="mt-3 text-xs text-text-muted">Reconstrução histórica · 18 chamadas conjuntas · {data.verified===126?"126 onzes conferidos":"verificação em falta"}.  Em C, a J1 coincide com A. O mesmo chip pode reaparecer em C até o usares na realidade. Falta o arquivo integral de notícias, rivais e odds. Os cenários partilham contexto e usam opções históricas reconstruídas. Os resultados não são um registo de recomendações em direto.</p>
+ <p className="mt-3 text-xs text-text-muted">Estudo 3 anterior à nova regra de chips · 18 chamadas conjuntas · {data.verified===126?"126 onzes conferidos":"verificação em falta"}.  Em C, a J1 coincide com A. O mesmo chip pode reaparecer em C até o usares na realidade. Falta o arquivo integral de notícias, rivais e odds. Os cenários partilham contexto e usam opções históricas reconstruídas. Os resultados não são um registo de recomendações em direto.</p>
  </section>
 }

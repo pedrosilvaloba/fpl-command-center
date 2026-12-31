@@ -365,3 +365,14 @@ summary {cursor:pointer; padding-block:.45rem}
  #estudo3,#historico18{padding:10px;overflow-x:auto}
  main>section,main>details{min-width:0}
 }
+@media(max-width:639px){
+ #shadow .grid{grid-template-columns:minmax(0,1fr)}
+ #shadow .grid>*,#shadow input,#shadow .flex>*{min-width:0}
+ #shadow .card{padding:10px}
+ #shadow .flex.gap-2.text-xs,#shadow .flex.items-center.gap-3{flex-wrap:wrap}
+ #shadow .flex.gap-2.mb-2{display:grid;grid-template-columns:minmax(0,1fr) 5rem}
+ #shadow input,#shadow select{width:100%;max-width:100%}
+ #shadow .divide-y>div{overflow-wrap:anywhere}
+ #laboratorio .grid>*{min-width:0}
+ #laboratorio .card input,#laboratorio .card select{min-width:0;max-width:100%}
+}

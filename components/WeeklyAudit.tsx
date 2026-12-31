@@ -29,7 +29,7 @@ export default async function WeeklyAudit({events,positions}:{
     for(const e of live.elements){
       const position=positions.get(e.id);
       if(position&&position<=4) players.set(e.id,{id:e.id,position:position as SimulatedPlayer["position"],
-        points:Number(e.stats.total_points),minutes:Number(e.stats.minutes)});
+        points:Number(e.stats.total_points),card:!!(e.stats.yellow_cards||e.stats.red_cards),minutes:Number(e.stats.minutes)});
     }
     const a=simulateLineup({...s.plan,players}),b=simulateLineup({...s.hold,players});
     const agent=simulateLineup({...s.agent,players});
