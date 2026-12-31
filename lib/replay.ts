@@ -54,7 +54,7 @@ async function context(g:number){
  const check=sum(p.picks.map(x=>x.multiplier*players.get(x.element)!.points))-cost;
  const official=actual.points-cost;
  if(b.events[g-1].finished&&check!==official)throw Error("reconcile J"+g);
- return {pool,by,real,players,official,check,cost,chip:p.active_chip??"",prior:table.size,arch:frozen.size};
+ return {hist,fx,boot,table,pool,by,real,players,official,check,cost,chip:p.active_chip??"",prior:table.size,arch:frozen.size};
 }
 type C=Awaited<ReturnType<typeof context>>;
 function lineup(a:P[],style=0){
@@ -192,3 +192,5 @@ export async function resumeReplay(){
  }
  }finally{await db.del(prefix+"runner")}
 }
+
+export const replayCore={context,menu,option,initial,score,sale};
