@@ -1,3 +1,5 @@
+import {after} from "next/server";
+import {resumeReplay} from "@/lib/replay";
 import { NextRequest, NextResponse } from "next/server";
 import { runOfficialScout } from "@/lib/officialscout";
 import { runExternalResearch } from "@/lib/externalresearch";
@@ -131,6 +133,7 @@ export async function GET(req: NextRequest) {
   const startedAt = Date.now();
   const deadline = startedAt + TOTAL_BUDGET_MS;
   const trigger = auth.via === "cron" ? "cron" : "manual";
+  if(trigger==="cron")after(resumeReplay().catch(()=>{console.warn("replay pending")}));
   const schedule = req.headers.get("x-vercel-cron-schedule");
   const plan = planFromRequest(schedule, req.nextUrl.searchParams.get("only"));
   const ran: Record<string, unknown> = {};
@@ -247,3 +250,4 @@ export async function GET(req: NextRequest) {
 /** Vercel Cron issues GET, but a POST here should do the same thing rather
  * than 405 — the commonest way a scheduler is reconfigured by hand. */
 export const POST = GET;
+

@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import {dry,play} from "@/lib/replay";
+import {dry,play,verifyReplay} from "@/lib/replay";
 import {source,chunk,prefix} from "@/lib/replayData";
 import {getRedis} from "@/lib/kv";
 export const maxDuration=120;
@@ -7,6 +7,7 @@ export const dynamic="force-dynamic";
 export async function GET(req:Request){
  try{
  if(createHash("sha256").update(new URL(req.url).searchParams.get("once")??"").digest("hex")!=="1ea070903c9c44a056742a3223671ffbc32d3c9d9aeaa878bcb3b6b96f644107")return Response.json({closed:true});
+ if(new URL(req.url).searchParams.has("test"))return Response.json(await verifyReplay());
  const j=Number(new URL(req.url).searchParams.get("j"));if(j)return Response.json(await play(j));
  const g=Number(new URL(req.url).searchParams.get("g"));if(Number.isInteger(g)&&g>0&&g<=18)return Response.json(await dry(g));
  const i=Number(new URL(req.url).searchParams.get("i")??-1);

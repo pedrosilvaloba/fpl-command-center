@@ -1,3 +1,4 @@
+import ReplayResults from "./ReplayResults";
 import {getEntryHistory} from "@/lib/fpl-client";
 import {DEFAULT_TEAM_ID} from "@/lib/constants";
 import type {DecisionHistory} from "@/lib/decisions";
@@ -16,7 +17,7 @@ export default async function SeasonComparison({history,events}:{history:Decisio
    return {gw:h.event,closed:e?.finished,real,recorded,chip:data.chips.find(c=>c.event===h.event)?.name};
  });
  const closed=rows.filter(r=>r.closed),paired=closed.filter(r=>r.recorded!=null);
- return <section id="historico18" className="space-y-2 rounded-xl border border-border p-4 text-sm">
+ return <><ReplayResults/><section id="historico18" className="space-y-2 rounded-xl border border-border p-4 text-sm">
  <strong>J1–18 · resultados e conselhos da época</strong>
  <p>{closed.length} jornadas fechadas · {closed.reduce((n,r)=>n+r.real,0)} pontos teus após penalizações.</p>
  <p>Nas {paired.length} jornadas com conselho verificado · Tu {paired.reduce((n,r)=>n+r.real,0)} · Modelo da época {paired.reduce((n,r)=>n+(r.recorded??0),0)}</p>
@@ -24,5 +25,5 @@ export default async function SeasonComparison({history,events}:{history:Decisio
  <table className="w-full text-right tabular-nums"><thead><tr><th>J</th><th>Chip</th><th>Tu</th><th>Modelo da época</th></tr></thead>
  <tbody>{rows.map(r=><tr key={r.gw}><td>{r.gw}</td><td>{r.chip??"—"}</td><td>{r.real}{!r.closed?"*":""}</td><td>{r.recorded??"—"}</td></tr>)}</tbody></table>
  <p className="text-xs">* Provisório. Só entram conselhos anteriores ao prazo com pontuação real reconciliada. A IA começou na J19.</p></details>
- </section>;
+ </section></>;
 }

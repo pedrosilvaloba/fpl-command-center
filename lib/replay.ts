@@ -95,13 +95,14 @@ function menu(c:C,s:State,g:number){
  chips:chips.map(name=>({name,label:name,usedAtEvents:[],remaining:+!s.used.includes(name)})),
  owned:owned.map(p=>({elementId:id(p),priceM:p.priceM,sellingPriceM:sale(s,p)/10,wasStarter:false,wasCaptain:false,wasViceCaptain:false}))};
  const advice=planTransfers(c.pool,state,{currentEvent:g,compareFreeSizes:true});
- const normal=advice.recommended?.squad??owned;
+ const normal=advice.recommended?.key==="wildcard"?owned:advice.recommended?.squad??owned;
  const available=advice.scenarios.filter(x=>x.available&&x.plan?.feasible&&!s.used.includes(x.chip));
  const best=available.filter(x=>x.advised).sort((a,b)=>(b.gainWindow??b.gainNext)-(a.gainWindow??a.gainNext))[0];
- if(best)add(best.plan!.squad,best.chip);
+ if(best)add(best.chip==="3xc"||best.chip==="bboost"?normal:best.plan!.squad,best.chip);
  add(normal);add(owned);
  for(const x of [...advice.plans,...advice.smallerPlans??[]])if(x.feasible&&!x.unguarded&&x.key!=="wildcard"&&x.hitCost<=4)add(x.squad);
- for(const x of available) add(x.plan!.squad,x.chip);
+ for(const x of available)add(x.chip==="3xc"||x.chip==="bboost"?normal:x.plan!.squad,x.chip);
+ if(opts.some(o=>o.hit>8||(!["wildcard","freehit"].includes(o.chip)&&o.buy.length>Math.max(3,s.free))))throw Error("unexpected plan J"+g);
  }
  if(!opts.length)throw Error("no plans");
  if(g===1)for(const chip of ["3xc","bboost"])add([...opts[0].line.xi,...opts[0].line.bench].map(k=>c.by.get(k)!),chip);
@@ -111,7 +112,7 @@ function score(c:C,o:O){
  const result=simulateLineup({...o.line,players:c.players,chip:o.chip,hitCost:o.hit});
  if(!result.reliable)throw Error(result.reason);
  const name=(k:number)=>c.by.get(k)!.element.web_name;
- return {pts:result.points,chip:o.chip,hit:o.hit,cap:name(o.line.captain),vice:name(o.line.vice),xi:o.line.xi.map(name),bench:o.line.bench.map(name),sell:o.sell.map(name),buy:o.buy.map(name),bank:o.state.bank,free:o.state.free};
+ return {line:o.line,pts:result.points,chip:o.chip,hit:o.hit,cap:name(o.line.captain),vice:name(o.line.vice),xi:o.line.xi.map(name),bench:o.line.bench.map(name),sell:o.sell.map(name),buy:o.buy.map(name),bank:o.state.bank,free:o.state.free};
 }
 const fixed=(c:C)=>option(c,initial,1,c.real,c.chip,0,true);
 export async function dry(g:number):Promise<{s:State;model:ReturnType<typeof score>;fixed:ReturnType<typeof score>;real:number;official:number;count:number;arch:number;prior:number}>{
@@ -145,7 +146,7 @@ function brief(c:C,opts:O[]){
  return {players:[...used].map(k=>[k,p(k).element.element_type,xp(p(k)),p(k).expectedPoints,p(k).expectedMinutesNext,Number(p(k).element.form),p(k).element.minutes,price(p(k))]),
  options:opts.map(({chip,line:l,hit,state},i)=>[i,chip||"-",hit,state.free,state.bank,l.captain,l.vice,l.xi,l.bench,round(sum(l.xi.map(k=>xp(p(k))))+xp(p(l.captain))*(chip==="3xc"?2:1)+(chip==="bboost"?sum(l.bench.map(k=>xp(p(k)))):0)-hit),round(sum(l.xi.map(k=>p(k).expectedPoints))-hit)])};
 }
-export const resultKey=(g:number)=>prefix+"locked:"+g;
+export const resultKey=(g:number)=>prefix+(g===1?"locked:":"v2:")+g;
 export type Outcome=Awaited<ReturnType<typeof dry>>&{ai:ReturnType<typeof score>;managed:ReturnType<typeof score>;next:State;g:number};
 export async function play(g:number){
  const db=getRedis()!;
@@ -154,9 +155,10 @@ export async function play(g:number){
  if(existing)return existing;
  const prev=g===1?initial:(await db.get<Outcome>(resultKey(g-1)))?.next;
  if(!prev)throw Error("previous missing");
- const c=await context(g),math=await dry(g);
+ const c=await context(g),math=await dry(g); if(g===18){math.fixed=score(c,fixed(c));math.model=score(c,menu(c,(await dry(17)).s,18)[0]);}
  const A=variants(c,[fixed(c)]),B=variants(c,menu(c,prev,g));
  if(!A.length||!B.length)throw Error("empty");
+ for(const o of [...A,...B])score(c,o);
  const system="És o decisor semanal de Fantasy Premier League. Escolhe independentemente duas opções para maximizar pontos. A: só onze, banco e capitão nesta jornada com plantel e chip fixos, ignora saldo e livres. B: gere a época até J38. Podes contrariar a referência matemática (índice 0). Pondera forma, minutos, rotação, calendário refletido nas projeções, ganhos a cinco jornadas, custo e flexibilidade. Os chips disponíveis caducam no fim da J19, só um por semana. Free Hit reverte. Previsões iniciais incertas, evita reagir a um só jogo e gastar cedo sem ganho robusto. Não uses resultados externos. Jogadores=[ID, posição, previsão agora, previsão em 5 jornadas, minutos previstos, forma, minutos acumulados, preço em décimas]. Opções=[índice, chip, custo em pontos, livres seguintes, saldo em décimas, capitão, vice, onze, banco por ordem, projeção líquida agora incluindo capitão e chip, projeção do onze a 5 jornadas sem capitão, com penalização]. Escolhe um índice por equipa.";
  const data={jornada:g,livres:prev.free,plantelAnterior:Object.keys(prev.paid),chips:chips.filter(x=>!prev.used.includes(x)),A:brief(c,A),B:brief(c,B)};
  if(!await db.set(prefix+"busy:"+g,1,{nx:true,ex:90}))throw Error("busy");
@@ -171,7 +173,35 @@ export async function play(g:number){
  const answer=JSON.parse((await r.json()).choices[0].message.content);
  const x=A[answer.A],y=B[answer.B];
  if(!x||!y)throw Error("invalid");
- const result={...math,g,ai:score(c,x),managed:score(c,y),next:y.state};
+ const first=await db.get<Outcome>(prefix+"locked:"+g);
+ const result={...math,g,ai:first?.ai??score(c,x),managed:score(c,y),next:y.state};
  await db.set(resultKey(g),result,{ex:31536000,nx:true});
  return result;
+}
+export async function resumeReplay(){
+ const db=getRedis();
+ if(!db||Date.now()>Date.parse("2027-01-06")||await db.exists(resultKey(18)))return;
+ if(!await db.set(prefix+"runner",1,{nx:true,ex:290}))return;
+ const until=Date.now()+205000;
+ try{
+ for(let g=2;g<=18&&Date.now()<until;g++){
+  if(await db.exists(resultKey(g)))continue;
+  const quota="weekly:quota:"+new Date().toISOString().slice(0,10);
+  if(Number(await db.get(quota))>=17)return;
+  await play(g);
+ }
+ }finally{await db.del(prefix+"runner")}
+}
+export async function verifyReplay(){
+ const db=getRedis()!;
+ const data=["b","f","weeks","h",...Array.from({length:12},(_,i)=>"pool"+i),...Array.from({length:18},(_,i)=>"math"+(i+1))];
+ await Promise.all(data.map(k=>db.expire(prefix+k,604800)));
+ const report=[];
+ for(let g=1;g<=18;g++){
+ const c=await context(g),m=await dry(g);
+ const choices=menu(c,g===1?initial:(await dry(g-1)).s,g);
+ const a=score(c,choices[0]);
+ report.push([g,a.pts,m.model.pts,choices.length,Math.max(...choices.map(x=>x.hit))]);
+ }
+ return report;
 }
