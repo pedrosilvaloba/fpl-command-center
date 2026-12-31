@@ -1,4 +1,5 @@
 import RecoveryPanel from "@/components/RecoveryPanel";
+import SeasonComparison from "@/components/SeasonComparison";
 import WeeklyAudit from "@/components/WeeklyAudit";
 import {Suspense} from "react";
 import decideWeekly from "@/components/WeeklyAgent";
@@ -1479,6 +1480,7 @@ export default async function Home({
         {view === "analisar" && (<>
           <TierHeading label="Resultados" note="o que funcionou e o que melhorar" />
           {teamId===Number(DEFAULT_TEAM_ID) && <Suspense fallback={null}>
+            <SeasonComparison events={bootstrap.events} history={decisionHistory}/>
             <WeeklyAudit events={bootstrap.events} positions={new Map(bootstrap.elements.map(e=>[e.id,e.element_type]))}/>
           </Suspense>}
           {wildcardEvidence && <WildcardEvidence {...wildcardEvidence} />}
