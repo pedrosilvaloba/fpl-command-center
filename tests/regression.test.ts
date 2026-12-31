@@ -1888,7 +1888,7 @@ function testFreeTransferReconstruction() {
   );
   check(
     "numa jornada de wildcard as transferências não consomem as livres",
-    wildcard.freeTransfers === 3,
+    wildcard.freeTransfers === 2,
     `${wildcard.freeTransfers}`
   );
 

@@ -14,7 +14,7 @@ import { getRedis } from "./kv";
  * naive PPG; the FPL ep_next baseline is scored only where it was published.
  * A single gameweek can diagnose mistakes, NOT establish statistical edge.
  */
-const snapshotKey = (gw: number) => "fpl:forward:snapshot:" + gw;
+const snapshotKey = (gw: number) => ("fpl:forward:snapshot:"+(gw>=19?"permanent:":"")+gw);
 const resultKey = (gw: number) => "fpl:forward:result:" + gw;
 const INDEX_KEY = "fpl:forward:index:v1";
 // Predeadline experiment is immutable. A second page visit must never replace evidence.
@@ -314,3 +314,4 @@ export async function getForwardHistory(): Promise<ForwardHistory> {
     return { configured: true, rows: [], pending: [] };
   }
 }
+

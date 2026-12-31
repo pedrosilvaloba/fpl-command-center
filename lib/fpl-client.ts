@@ -257,6 +257,7 @@ export function getEntryHistory(teamId: number) {
 /** A manager's picked squad for a given gameweek. */
 export function getEntryPicks(teamId: number, gw: number) {
   return fplFetch<{
+    active_chip?: string | null;
     picks: {
       element: number;
       position: number;
@@ -334,3 +335,4 @@ export function getEventLive(gw: number) {
     60
   );
 }
+

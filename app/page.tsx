@@ -604,9 +604,7 @@ export default async function Home({
   // transfer planner from every Friday evening until the following Tuesday —
   // which is precisely the window in which a manager plans transfers.
   //
-  // Using the deadline is also strictly better information: during a live
-  // gameweek it returns the squad including any transfers already made this
-  // week, which is the one thing the planner would otherwise be blind to.
+  // Published picks are historical. Only loadSquadState resolves Free Hit reversions.
   // eslint-disable-next-line react-hooks/purity
   const nowForPicks = Date.now();
   const publishedEvents = bootstrap.events.filter(
@@ -1125,6 +1123,11 @@ export default async function Home({
         {/* Antes de tudo o resto: se os dados não são de agora, isso é a
             primeira coisa a saber, não uma nota de rodapé no fim. */}
         <StaleDataBanner health={getFplDataHealth()} now={nowMs} />
+        {squadState.available && squadState.fromEvent!==lastPublishedEvent && <section className="rounded-xl border border-accent/40 bg-surface-2 p-4 text-sm">
+          <strong>Free Hit na J{lastPublishedEvent} · plantel permanente da J{squadState.fromEvent}</strong>
+          <p>As previsões usam os 15 jogadores anteriores ao Free Hit. O resultado da J{lastPublishedEvent} continua a contar. Orçamento estimado com base na J{squadState.fromEvent}. Confirma na FPL os preços de venda e as trocas ainda privadas.</p>
+          <p className="mt-2 text-xs text-text-muted">{squadState.owned.map(p=>playerNames.get(p.elementId)).join(" · ")}</p>
+        </section>}
         {view === "hoje" && (<>
         <TierHeading label="Hoje" note="a tua próxima ação" />
         {/* ================= 1. o que fazer ================= */}
@@ -2340,7 +2343,7 @@ export default async function Home({
           title="A Minha Equipa na FPL"
           eyebrow="Ligado ao teu Team ID"
         >
-          <MyTeamPanel scored={shadowPlayers} eventId={picksEvent} isPreseason={isPreseason} activeTeamId={teamId} />
+          <MyTeamPanel scored={shadowPlayers} eventId={squadState.fromEvent??picksEvent} isPreseason={isPreseason} activeTeamId={teamId} />
         </Section>
 
         <Section id="sistema" title="Saúde do sistema">

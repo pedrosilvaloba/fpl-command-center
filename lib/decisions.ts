@@ -24,7 +24,7 @@ import { simulateLineup, type SimulatedPlayer } from "./lineupsettlement";
  * oficial exata.
  */
 
-export const ADVICE_KEY = (event: number) => `decision:advice:${event}`;
+export const ADVICE_KEY = (event: number) => `decision:advice:${event>=19?"permanent:":""}${event}`;
 export const OUTCOME_KEY = (event: number) => `decision:outcome:${event}`;
 export const DECISION_INDEX_KEY = "decision:index";
 
@@ -295,3 +295,4 @@ export async function getDecisionHistory(): Promise<DecisionHistory> {
     return { configured: true, rows: [], totalDiff: 0, settled: 0 };
   }
 }
+

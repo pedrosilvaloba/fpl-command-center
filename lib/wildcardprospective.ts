@@ -4,7 +4,7 @@ import type {ScenarioView} from "./chipscenarioview";
 import {getRedis} from "./kv";
 import {getBootstrap,getEventLive} from "./fpl-client";
 
-const SNAP=(gw:number)=>"fpl:wildcard-abc:snapshot:v1:"+gw;
+const SNAP=(gw:number)=>("fpl:wildcard-abc:snapshot:v1:"+(gw>=19?"permanent:":"")+gw);
 const OUT=(gw:number)=>"fpl:wildcard-abc:result:v1:"+gw;
 const INDEX="fpl:wildcard-abc:index:v1";
 export interface FrozenWildcardSquad {
@@ -109,3 +109,4 @@ export async function getWildcardHistory(){
     return empty;
   }
 }
+

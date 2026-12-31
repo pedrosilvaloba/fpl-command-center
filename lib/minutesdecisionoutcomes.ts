@@ -3,7 +3,7 @@ import { getEventLive, getBootstrap } from "./fpl-client";
 import { simulateLineup, type SimulatedPlayer } from "./lineupsettlement";
 import type { MinutesDecisionComparison, FrozenMinutesDecision } from "./minutesdecisioncomparison";
 
-const SNAP=(gw:number)=>"fpl:minutes-decisions:snapshot:v1:"+gw;
+const SNAP=(gw:number)=>("fpl:minutes-decisions:snapshot:v1:"+(gw>=19?"permanent:":"")+gw);
 const RESULT=(gw:number)=>"fpl:minutes-decisions:result:v1:"+gw;
 const INDEX="fpl:minutes-decisions:index:v1";
 export interface FrozenPair {
@@ -113,3 +113,4 @@ export async function getFrozenMinutesDecisionHistory():Promise<{
       pending:ids.filter((id,i)=>!results[i])};
   }catch{return {configured:true,results:[],pending:[]};}
 }
+

@@ -25,7 +25,7 @@ export async function runDailyMinutesCapture():Promise<{ok:boolean;status:string
     // A late daily snapshot is not a useful basis for predeadline action.
     if(Date.parse(next.deadline_time)-now<60*60_000)
       return {ok:false,status:"deadline-too-close"};
-    if(await redis.get("fpl:minutes-decisions:snapshot:v1:"+next.id))
+    if(await redis.get(("fpl:minutes-decisions:snapshot:v1:"+(next.id>=19?"permanent:":"")+next.id)))
       return {ok:true,status:"already-frozen"};
     let recent=await readRecentMinutes();
     // Daily capture must not rely on a human opening another page to warm
@@ -50,7 +50,8 @@ export async function runDailyMinutesCapture():Promise<{ok:boolean;status:string
       // fetch resolves at headers; snapshot side effects finish during streaming.
       await finishCaptureRender(response);
     }finally{clearTimeout(timeout);}
-    const saved=await redis.get("fpl:minutes-decisions:snapshot:v1:"+next.id);
+    const saved=await redis.get(("fpl:minutes-decisions:snapshot:v1:"+(next.id>=19?"permanent:":"")+next.id));
     return saved?{ok:true,status:"frozen"}:{ok:false,status:"analysis-did-not-freeze"};
   }catch{return {ok:false,status:"capture-failed"};}
 }
+

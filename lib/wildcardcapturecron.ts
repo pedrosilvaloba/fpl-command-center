@@ -15,7 +15,7 @@ async function attemptWildcardCapture():Promise<{ok:boolean;status:string}>{
    .sort((a,b)=>Date.parse(a.deadline_time)-Date.parse(b.deadline_time))[0];
   if(!next)return {ok:true,status:"no-upcoming-gw"};
   if(Date.parse(next.deadline_time)-now<3600000)return {ok:false,status:"deadline-too-close"};
-  const key="fpl:wildcard-abc:snapshot:v1:"+next.id;
+  const key=("fpl:wildcard-abc:snapshot:v1:"+(next.id>=19?"permanent:":"")+next.id);
   if(await redis.get(key))return {ok:true,status:"already-frozen"};
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),110000);
   try{
@@ -44,3 +44,4 @@ export async function runDailyWildcardCapture():Promise<{ok:boolean;status:strin
  }
  return result;
 }
+

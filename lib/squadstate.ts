@@ -1,3 +1,4 @@
+import {permanent,remainingThisHalf} from "./permanent";
 import type { FplBootstrap, FplEntry, FplEntryHistoryEntry } from "./types";
 import { getEntry, getEntryHistory, getEntryPicks } from "./fpl-client";
 
@@ -171,7 +172,8 @@ export function reconstructFreeTransfers(
     const chip = chipByEvent.get(row.event);
     if (chip && UNLIMITED_TRANSFER_CHIPS.has(chip)) {
       // Chip gameweek: transfers are free and unlimited, saved ones survive.
-      spent.push(`GW${row.event}: ${chip} (transferências não contaram)`);
+      spent.push(`GW${row.event}: ${chip} (saldo mantido)`);
+      continue;
     } else {
       const paid = Math.max(0, Math.round((row.event_transfers_cost ?? 0) / HIT_COST_POINTS));
       const usedFree = Math.max(0, (row.event_transfers ?? 0) - paid);
@@ -403,6 +405,7 @@ export async function loadSquadState(
   if (!Number.isFinite(teamId) || teamId <= 0 || lastFinishedEvent < 1) {
     return EMPTY_SQUAD_STATE;
   }
+  let sourceEvent=lastFinishedEvent;
   let entry: FplEntry;
   let history: { current: FplEntryHistoryEntry[]; chips: { name: string; event: number }[] };
   let picks: Awaited<ReturnType<typeof getEntryPicks>>;
@@ -416,6 +419,13 @@ export async function loadSquadState(
       }>,
       getEntryPicks(teamId, lastFinishedEvent),
     ]);
+    const result=await permanent(lastFinishedEvent,picks,history.chips,gw=>getEntryPicks(teamId,gw));
+    sourceEvent=result.gw;
+    picks=result.week;
+    history={...history,chips:result.chips};
+    const positions=picks.picks.map(p=>bootstrap.elements.find(e=>e.id===p.element)?.element_type);
+    if([2,5,5,3].some((n,i)=>positions.filter(x=>x===i+1).length!==n))throw Error("Plantel incompleto");
+    if(sourceEvent!==lastFinishedEvent&&(!Number.isFinite(picks.entry_history.bank)||!Number.isFinite(picks.entry_history.value)))throw Error("Orçamento em falta");
   } catch {
     return {
       ...EMPTY_SQUAD_STATE,
@@ -437,8 +447,8 @@ export async function loadSquadState(
 
   const ownedIds = picks.picks.map((p) => p.element);
   const { bankM, squadValueM, totalBudgetM } = deriveBudget(
-    entry.last_deadline_value,
-    entry.last_deadline_bank
+    sourceEvent===lastFinishedEvent?entry.last_deadline_value:picks.entry_history.value,
+    sourceEvent===lastFinishedEvent?entry.last_deadline_bank:picks.entry_history.bank
   );
 
   const selling = estimateSellingPrices(
@@ -466,7 +476,7 @@ export async function loadSquadState(
   return {
     available: true,
     reason: null,
-    fromEvent: lastFinishedEvent,
+    fromEvent: sourceEvent,
     owned,
     bankM,
     squadValueM,
@@ -475,9 +485,11 @@ export async function loadSquadState(
     sellingPriceNote: selling.note,
     freeTransfers: ft.freeTransfers,
     freeTransfersNote: ft.note,
-    chips: summariseChips(history.chips ?? []),
+    chips: summariseChips(history.chips).map(c=>({...c,
+      remaining:remainingThisHalf(c.name,c.usedAtEvents,lastFinishedEvent+1)})),
     entryName: entry.name ?? null,
     overallPoints: entry.summary_overall_points ?? 0,
     overallRank: entry.summary_overall_rank ?? 0,
   };
 }
+
