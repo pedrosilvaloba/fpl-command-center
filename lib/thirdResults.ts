@@ -1,3 +1,4 @@
+import {replayExpiry} from "./chipReplay";
 import {thirdKey,type Row} from "./third";
 import {studyKey,type Row as Previous} from "./study26";
 import {getRedis} from "./kv";
@@ -25,7 +26,7 @@ export async function report(){
  const [rows,old]=await Promise.all([db.mget<Row[]>(...rounds.map(thirdKey)),db.mget<Previous[]>(...rounds.map(studyKey))]);
  if(!rows.every((r,i)=>r?.g===i+1&&old[i]?.real===r.real))return null;
  const closed=await refresh18([rows[17],old[17]],[...columns.map(k=>rows[17][k]),old[17].fixed,old[17].ai,old[17].model,old[17].managed]).catch(()=>false);
- const verified=await verifyArchive(rows,closed).catch(()=>0);return {rows,old,closed,verified};
+ const verified=await verifyArchive(rows,closed).catch(()=>0);const expiryCheck=verified===126?await replayExpiry(rows,closed).catch(()=>null):null;return {rows,old,closed,verified,expiryCheck};
 }
 
 // Re-settle all three archived experiments without re-running an LLM or

@@ -4,7 +4,8 @@ const signed=(n:number)=>n>0?"+"+n:String(n);
 export default async function ThirdResults(){
  const data=await report().catch(()=>null);
  if(!data)return <p>Estudo em atualização</p>;
- const {rows,old,closed}=data;
+ const {rows,old,closed,expiryCheck:check}=data;
+ const label=(chip:string)=>chip==="bboost"?"Bench Boost":"Triplo Capitão";
  const real=rows.reduce((n,x)=>n+x.real,0);
  return <section id="estudo3" className="scroll-mt-32 rounded-xl border border-accent/50 p-4 text-sm">
  <h2 className="text-xl font-bold">J1–18 · Tu {real} pts {closed?"":"· J18 provisória"}</h2>
@@ -14,6 +15,11 @@ export default async function ThirdResults(){
  const n=rows.reduce((s,x)=>s+x[k].pts,0);
  const prev=k==="fixed"||k==="ai"||k==="model"||k==="managed"?old.reduce((s,x)=>s+x[k].pts,0):null;
  return <tr className="border-t border-border" key={k}><td className="py-2 text-left">{labels[i]}</td><td>{prev??"—"}</td><td><strong>{n}</strong></td><td>{prev?signed(n-prev):"—"}</td><td>{signed(n-real)}</td></tr>})}</tbody></table>
+ {check&&<details className="my-3 rounded-lg bg-surface-2 p-3"><summary>J18 · impacto da nova regra de chips · {signed(check.gain)} pts</summary>
+ <p>Com o mesmo onze, banco e capitão da IA livre, o calendário indicaria {label(check.chip)} na J18 e reservaria {label(check.reserved)} para a J19.</p>
+ {check.forecasts.map(([bb,tc],i)=><p key={i}>J{18+i} · ganho previsto com banco {bb.toFixed(1)} ou capitão {tc.toFixed(1)} pts</p>)}
+ <p>J18 · sem chip {rows[17].managed.pts} · Bench Boost {check.bench} · Triplo Capitão {check.triple}. A escolha foi calculada com projeções reconstruídas até à J17.</p>
+ <p>Teste isolado após a jornada, sem repetir decisões da IA. A tabela original permanece intacta. Falta medir a segunda utilização na J19.</p></details>}
  <details className="my-3"><summary>Quanto acrescentou a IA?</summary>
  {(["ai","managed","reset"] as const).map((k,i)=>{
  const base=(["fixed","model","resetMath"] as const)[i];

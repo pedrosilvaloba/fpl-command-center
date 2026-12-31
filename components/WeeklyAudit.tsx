@@ -16,7 +16,7 @@ export default async function WeeklyAudit({events,positions}:{
   const saved=await redis.mget<(Saved|null)[]>(...keys);
   const rows:Score[]=[];
   let pending=0;
-  const frozen=saved.filter(x=>x!=null&&x.version===7);
+  const frozen=saved.filter((x):x is Saved=>x!=null&&x.version===7);
   const same=(a:Line,b:Line)=>a.chip===b.chip&&a.hitCost===b.hitCost&&a.captain===b.captain&&a.vice===b.vice&&a.bench.join()===b.bench.join()&&[...a.xi].sort().join()===[...b.xi].sort().join();
   for(const [index,s] of saved.entries()){
     if(!s||s.version!==7||s.at>=Date.parse(events[index].deadline_time)||s.event!==events[index].id)continue;
