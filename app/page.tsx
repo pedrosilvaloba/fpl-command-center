@@ -1,3 +1,4 @@
+import Link from "next/link";
 import AskFPL from "@/components/AskFPL";
 import {publishAsk} from "@/lib/askSnapshot";
 import {askCookie,authenticated} from "@/lib/askSession";
@@ -392,7 +393,8 @@ export default async function Home({
     getOddsStatus(),
   ]);
 
-  const allInsights = await loadActiveInsights(bootstrap);
+  const planning = view==="hoje" || view==="simular";
+  const diagnostics = view==="hoje" || view==="sistema";
 
   const nextEvent =
     bootstrap.events.find((e) => e.is_next) ??
@@ -402,10 +404,62 @@ export default async function Home({
   const oddsMatches = oddsResult.status === "ok" ? oddsResult.matches : null;
   const oddsProblem = oddsResult.status === "ok" ? null : oddsResult.message;
   const storageConfigured = isStorageConfigured();
-  const lastResearchRun = await getLastResearchRun();
-  const [officialScout, externalResearch] = await Promise.all([
-    readOfficialScout(), readExternalResearch(),
+  const myTeamIdNum=teamId;
+  // The gameweek whose squads FPL is actually serving.
+  //
+  // This used to be `lastFinishedEvent`, which is a different and later
+  // thing: `finished` is only set once FPL has confirmed bonus points and
+  // final stats, days after the last whistle. Picks become public the moment
+  // a DEADLINE passes. Gating on `finished` therefore blacked out the whole
+  // transfer planner from every Friday evening until the following Tuesday —
+  // which is precisely the window in which a manager plans transfers.
+  //
+  // Published picks are historical. Only loadSquadState resolves Free Hit reversions.
+  // eslint-disable-next-line react-hooks/purity
+  const nowForPicks = Date.now();
+  const publishedEvents = bootstrap.events.filter(
+    (e) => new Date(e.deadline_time).getTime() <= nowForPicks
+  );
+  const lastPublishedEvent =
+    publishedEvents.length > 0
+      ? Math.max(...publishedEvents.map((e) => e.id))
+      : 0;
+
+  // Reads that do not depend on the optimiser share a single wait. Fetch the
+  // league once. System needs the permanent squad, but never rival rosters.
+  const db=getRedis();
+  const leagueRead = async () => {
+    const table=view!=="sistema" ? await getFullLeagueStandings(DEFAULT_LEAGUE_ID).catch(()=>null) : null;
+    const [chips,rivals]=await Promise.all([
+      table&&planning ? fetchLeagueChipState(table.results,teamId) : EMPTY_LEAGUE_CHIP_STATE,
+      table&&lastPublishedEvent>=1 ? fetchRivalSquads(table.results,lastPublishedEvent,teamId) : [],
+    ]);
+    return {table,chips,rivals};
+  };
+  const [allInsights,lastResearchRun,officialScout,externalResearch,health,lastSeasonTable,
+    elite,recentMinutes,roleHistory,learning,cachedBacktest,correction,squadState,league,
+    decisionHistory,results] = await Promise.all([
+    loadActiveInsights(bootstrap),
+    diagnostics||view==="analisar"?getLastResearchRun():null,
+    view==="analisar"?readOfficialScout():null,
+    view!=="sistema"?readExternalResearch():null,
+    diagnostics?getJobHealth():[],
+    loadLastSeasonTable(),
+    db&&view!=="sistema"?db.get(ELITE_KEY).then(normalizeElite).catch(()=>null):null,
+    readRecentMinutes(),
+    planning?recentRoles(bootstrap,fromEvent).catch(()=>null):null,
+    getLearningState(),
+    db?db.get(BACKTEST_CACHE_KEY):null,
+    teamId===Number(DEFAULT_TEAM_ID)?nextFactor(bootstrap.events.filter(e=>e.id<fromEvent),
+      new Map(bootstrap.elements.map(e=>[e.id,e.element_type]))).catch(()=>1):1,
+    lastPublishedEvent>=1?loadSquadState(teamId,bootstrap,lastPublishedEvent):EMPTY_SQUAD_STATE,
+    leagueRead(),
+    teamId===Number(DEFAULT_TEAM_ID)&&view!=="sistema"?getDecisionHistory():
+      {configured:false,rows:[],totalDiff:0,settled:0},
+    view==="analisar"?Promise.all([getAccuracyHistory(),getForwardHistory(),getMinuteABHistory(),
+      getWildcardHistory(),lastPublishedEvent>=1?reviewGameweek(teamId,lastPublishedEvent,bootstrap):null]):null,
   ]);
+  const backtest=normalizeBacktestResult(cachedBacktest);
   // Two separate products: RSS research is automated, while legacy expert
   // notes are historical observations. Never call a fresh RSS headline a
   // fresh analyst conclusion.
@@ -423,7 +477,7 @@ export default async function Home({
   // record saying it began and never finished, which is precisely the failure
   // that went unnoticed for six weeks.
   const jobHealth = mergeResearchHealth(
-    await getJobHealth(),
+    health,
     lastResearchRun
       ? {
           at: lastResearchRun.at,
@@ -519,15 +573,6 @@ export default async function Home({
   // A época passada (prior das taxas) e a elite (consenso dos melhores),
   // ambas recolhidas pelo cron e lidas do Redis. Sem elas a página funciona
   // exatamente como antes.
-  const eliteRedis = getRedis();
-  const [lastSeasonTable, elite, recentMinutes,roleHistory] = await Promise.all([
-    loadLastSeasonTable(),
-    eliteRedis
-      ? eliteRedis.get(ELITE_KEY).then(normalizeElite).catch(() => null)
-      : Promise.resolve(null),
-    readRecentMinutes(),
-    recentRoles(bootstrap,fromEvent).catch(()=>null),
-  ]);
   const rawScored = buildScoredPlayers(
     bootstrap,
     fixtures,
@@ -539,7 +584,7 @@ export default async function Home({
     lastSeasonTable,
     experimentalRecentMinutes ? recentMinutes : null
   );
-  const learning = await getLearningState();
+
   const levelled = applyCalibration(rawScored, learning.calibration);
 
   // ═══ A LARGURA, QUE É UM DEFEITO DIFERENTE DO NÍVEL ═══
@@ -553,12 +598,6 @@ export default async function Home({
   // Isto não muda a ordem de ninguém. Muda quanto vale a pena PAGAR por uma
   // diferença — e o hit de -4 é um número exato a ser comparado com um
   // ganho que vinha ao dobro da largura. Ver lib/dispersion.ts.
-  const backtestRedis = getRedis();
-  // NUNCA ler esta chave sem normalizar: o registo pode ter sido escrito
-  // por uma versão anterior do programa. Foi assim que a v1.51 devolveu 500.
-  const backtest = normalizeBacktestResult(
-    backtestRedis ? await backtestRedis.get(BACKTEST_CACHE_KEY) : null
-  );
   const dispersionCorrection = computeDispersionCorrection(
     backtest
       ? {
@@ -571,14 +610,19 @@ export default async function Home({
   const dispersion = applyDispersionCorrection(levelled, dispersionCorrection);
   const emptyJobs=jobsWithoutResult.filter(j=>!lastSeasonTable.size||!j.label.toLowerCase().includes("época passada"));
   const verified=validProspectiveMinutesSnapshot(recentMinutes,fromEvent,bootstrap.events.find(e=>e.id===fromEvent)?.deadline_time??"");
-  const correction=teamId===Number(DEFAULT_TEAM_ID)?await nextFactor(bootstrap.events.filter(e=>e.id<fromEvent),new Map(bootstrap.elements.map(e=>[e.id,e.element_type]))).catch(()=>1):1;
   const scored = experimentalRecentMinutes?dispersion.applied:dispersion.applied.map(p=>refine(p,fromEvent,
     verified?recentMinutes?.players[String(p.element.id)]?.minutes??[]:[],lastSeasonTable,fixtures,correction)).sort((a,b)=>b.expectedPoints-a.expectedPoints);
 
+  const unavailable=new Map<number,ScoredPlayer[]>();
+  for (const p of scored) if (p.element.chance_of_playing_next_round===0 && p.element.minutes>=450) {
+    const group=unavailable.get(p.team.id)??[];
+    group.push(p);
+    unavailable.set(p.team.id,group);
+  }
   for(const p of scored){
     const history=verified?recentMinutes?.players[String(p.element.id)]:null;
-    const mates=scored.filter(x=>x.team.id===p.team.id&&x.element.id!==p.element.id&&x.element.chance_of_playing_next_round===0&&x.element.minutes>=450);
-    p.contextForm={role:roleHistory?.[p.element.id],minutes:history?.minutes.slice(-5)??[],absent:mates.map(x=>x.element.web_name),previous:lastSeasonTable.get(p.element.id)?.xg90};
+    const mates=(unavailable.get(p.team.id)??[]).filter(x=>x.element.id!==p.element.id).map(x=>x.element.web_name);
+    p.contextForm={role:roleHistory?.[p.element.id],minutes:history?.minutes.slice(-5)??[],absent:mates,previous:lastSeasonTable.get(p.element.id)?.xg90};
   }
   // As opiniões externas entram AQUI, sobre um modelo já formado. O
   // resultado do cruzamento é guardado para o ecrã: a contagem de
@@ -598,18 +642,14 @@ export default async function Home({
   }[] = [];
   let leagueError: string | null = null;
   let leagueComplete = true;
-  let leagueStandingsRaw: Awaited<ReturnType<typeof getFullLeagueStandings>> | null = null;
-  try {
-    // Every page, not just the first fifty — see getFullLeagueStandings.
-    leagueStandingsRaw = await getFullLeagueStandings(DEFAULT_LEAGUE_ID);
-    leagueName = leagueStandingsRaw.league.name;
-    leagueResults = leagueStandingsRaw.results;
-    leagueComplete = leagueStandingsRaw.complete;
-  } catch {
-    leagueError =
-      "Não foi possível carregar esta liga — se for uma liga privada pode precisar de sessão autenticada.";
+  const { table:leagueStandingsRaw, chips:leagueChipState, rivals:publicSquads }=league;
+  if(leagueStandingsRaw) {
+    leagueName=leagueStandingsRaw.league.name;
+    leagueResults=leagueStandingsRaw.results;
+    leagueComplete=leagueStandingsRaw.complete;
+  } else if(view!=="sistema") {
+    leagueError="Não foi possível carregar esta liga. Uma liga privada pode exigir sessão autenticada.";
   }
-  const myTeamIdNum = teamId;
   const myLeagueRank =
     leagueResults.find((r) => r.entry === myTeamIdNum)?.rank ?? null;
 
@@ -618,26 +658,6 @@ export default async function Home({
   // learning layers, which must never settle a gameweek on provisional
   // points. It is the WRONG gate for reading squads — see lastPublishedEvent.
   const finishedEventIds = bootstrap.events.filter((e) => e.finished).map((e) => e.id);
-
-  // The gameweek whose squads FPL is actually serving.
-  //
-  // This used to be `lastFinishedEvent`, which is a different and later
-  // thing: `finished` is only set once FPL has confirmed bonus points and
-  // final stats, days after the last whistle. Picks become public the moment
-  // a DEADLINE passes. Gating on `finished` therefore blacked out the whole
-  // transfer planner from every Friday evening until the following Tuesday —
-  // which is precisely the window in which a manager plans transfers.
-  //
-  // Published picks are historical. Only loadSquadState resolves Free Hit reversions.
-  // eslint-disable-next-line react-hooks/purity
-  const nowForPicks = Date.now();
-  const publishedEvents = bootstrap.events.filter(
-    (e) => new Date(e.deadline_time).getTime() <= nowForPicks
-  );
-  const lastPublishedEvent =
-    publishedEvents.length > 0
-      ? Math.max(...publishedEvents.map((e) => e.id))
-      : 0;
 
   let outlook: LeagueOutlook = {
     available: false,
@@ -650,25 +670,8 @@ export default async function Home({
     rivals: [],
     posture: NEUTRAL_POSTURE,
   };
-  // O que a liga já fez com os chips. O Pedro reparou nisto antes do
-  // modelo: a API publica os chips de cada gestor e nada aqui os lia.
-  let leagueChipState = EMPTY_LEAGUE_CHIP_STATE;
-  if (leagueStandingsRaw) {
-    leagueChipState = await fetchLeagueChipState(
-      leagueStandingsRaw.results,
-      myTeamIdNum
-    );
-  }
-
-  let publicSquads: Awaited<ReturnType<typeof fetchRivalSquads>> = [];
   if (lastPublishedEvent >= 1 && leagueStandingsRaw) {
-    const squads = await fetchRivalSquads(
-      leagueStandingsRaw.results,
-      lastPublishedEvent,
-      myTeamIdNum
-    );
-    publicSquads = squads;
-    outlook = simulateLeague(squads.map(s=>s.temporary?{...s,xi:s.projectionXi??[],captainId:null}:s), scored, {
+    outlook = simulateLeague(publicSquads.map(s=>s.temporary?{...s,xi:s.projectionXi??[],captainId:null}:s), scored, {
       currentEvent: fromEvent,
       squadsFromEvent: lastPublishedEvent,
     });
@@ -689,10 +692,6 @@ export default async function Home({
   // Every recommendation before v1.26 was built for a £100.0m blank slate.
   // In a running season the budget is the squad's own value plus the bank,
   // and the freedom to change it is one transfer a week.
-  const squadState =
-    lastPublishedEvent >= 1
-      ? await loadSquadState(myTeamIdNum, bootstrap, lastPublishedEvent)
-      : EMPTY_SQUAD_STATE;
   const budgetM = squadState.available ? squadState.totalBudgetM : 100;
 
   // Full-model same-squad shadow, limited to the analysis view to avoid
@@ -721,11 +720,9 @@ export default async function Home({
       minuteDecisionComparison,squadState.owned.map(p=>p.elementId)));
   }
 
-  const { squad, starters, totalCost, method: squadMethod } = buildOptimalSquad(
-    scored,
-    budgetM,
-    posture.beta
-  );
+  const { squad, starters, totalCost, method: squadMethod } =
+    planning || (view==="analisar" && sp.detalhe==="1") ? buildOptimalSquad(scored,budgetM,posture.beta)
+    : {squad:[] as ScoredPlayer[],starters:[] as ScoredPlayer[],totalCost:0,method:""};
   const { captain, viceCaptain } = pickCaptain(starters, posture.beta);
   const squadRisk = computeSquadRisk(starters);
   const rankProfile = computeSquadRankProfile(starters, scored);
@@ -753,14 +750,15 @@ export default async function Home({
   const plannerStartedAt = performance.now();
   const standardView=teamId===Number(DEFAULT_TEAM_ID)&&!keepIds.length&&!includeIds.length&&!sp.perfil&&!experimentalRecentMinutes&&
     (view==="hoje"||view==="simular");
-  const baseline = planTransfers(scored, squadState, {
+  const baseline:ReturnType<typeof planTransfers> = planning ? planTransfers(scored, squadState, {
     exactFreeSizes:standardView,
     ...transferPlanOpts,
     keepIds,
     includeIds,
     defaultIncludeIds: [],
     wildcardProfile,
-  });
+  }) : {available:false,reason:null,hold:null,plans:[],recommended:null,wildcard:null,
+    scenarios:[],shortTerm:"",mediumTerm:"",longTerm:""};
   // eslint-disable-next-line react-hooks/purity
   const plannerDurationMs = Math.round(performance.now() - plannerStartedAt);
   // eslint-disable-next-line react-hooks/purity
@@ -770,10 +768,6 @@ export default async function Home({
   );
   // Historic single-owner records belong only to the default team;
   // never present them as the selected public Team ID's performance.
-  const decisionHistory = teamId === Number(DEFAULT_TEAM_ID)
-    ? await getDecisionHistory()
-    : { configured: false, rows: [], totalDiff: 0, settled: 0 };
-
   const wc=baseline.scenarios.find(x=>x.chip==="wildcard")?.plan;
   if(baseline.wildcard&&wc&&!wcSafe(fromEvent,wc.bankAfterM,baseline.wildcard.gain,wc.moves.length,baseline.hold?.squad.filter(x=>min(x)<35).length??0)){
     baseline.wildcard.advise=false;
@@ -939,11 +933,7 @@ export default async function Home({
     : null;
 
   // ---- how the last/current gameweek actually went ---------------------
-  const reviewEvent = lastPublishedEvent;
-  const gwReview =
-    reviewEvent >= 1
-      ? await reviewGameweek(myTeamIdNum, reviewEvent, bootstrap)
-      : {
+  const gwReview=results?.[4] ?? {
           available: false,
           reason:
             "A época ainda não começou — não há jornada para rever. Esta secção preenche-se sozinha depois da primeira bola rolar.",
@@ -964,7 +954,7 @@ export default async function Home({
 
   // ---- tracking (all optional, all no-ops without Redis) ----------------
   const mayCaptureBenchmarks = process.env.VERCEL_ENV === "production";
-  await Promise.all([
+  if (view!=="sistema") await Promise.all([
     upcomingEvent && mayCaptureBenchmarks && !experimentalRecentMinutes ? snapshotIfMissing(scored, upcomingEvent.id) : Promise.resolve(),
     upcomingEvent && mayCaptureBenchmarks && !experimentalRecentMinutes && teamId === Number(DEFAULT_TEAM_ID)
       ? saveForwardSnapshot(scored, bootstrap.elements, upcomingEvent.id, upcomingEvent.deadline_time,
@@ -982,11 +972,6 @@ export default async function Home({
     // o ecrã mostra os corrigidos faria a camada de aprendizagem medir uma
     // previsão que ninguém usou — e corrigir duas vezes o mesmo desvio.
     upcomingEvent && mayCaptureBenchmarks && !experimentalRecentMinutes ? snapshotPredictions(scored, upcomingEvent.id) : Promise.resolve(),
-  ]);
-  const [accuracyHistory, forwardHistory, minuteABHistory] = await Promise.all([
-    getAccuracyHistory(),
-    getForwardHistory(),
-    getMinuteABHistory(),
   ]);
   // O backtest corria todas as noites e o resultado morria no Redis: nada
   // na app o lia. A pergunta "posso confiar neste modelo?" tinha resposta
@@ -1072,12 +1057,12 @@ export default async function Home({
   const xiExpected=starters.reduce((s,p)=>s+p.expectedPointsNext,0);
   const ownedScored=scored.filter(p=>ownedIdSet.has(p.element.id));
   const eliteLookup = (id: number) => (elite ? eliteOwn(elite, id) : null);
-  const scenarioCandidates = squadState.available
+  const scenarioCandidates = view==="simular" && squadState.available
     ? includeCandidates(scored, ownedIdSet, eliteLookup)
     : [];
   // Expensive independent whole-squad comparisons are explicit opt-in,
   // never recomputed for every visitor or scheduled capture.
-  const wildcardEvidence = view === "analisar" ? await getWildcardHistory() : null;
+  const wildcardEvidence = results?.[3];
   const wildcardAlternatives = view === "simular" && sp.comparar === "1" && squadState.available
     ? optimizeWildcardBaselines(scored,squadState,{
         ...transferPlanOpts,keepIds,includeIds
@@ -1243,7 +1228,7 @@ export default async function Home({
               ["hoje", "Hoje"], ["simular", "Simular"],
               ["analisar", "Analisar"], ["sistema", "Sistema"],
             ] as const).map(([id, label]) => (
-              <a
+              <Link prefetch={false}
                 key={id}
                 href={viewHref(teamId, id)}
                 aria-current={view === id ? "page" : undefined}
@@ -1252,14 +1237,14 @@ export default async function Home({
                 }`}
               >
                 {label}
-              </a>
+              </Link>
             ))}
           </nav>
         </div>
         <div className="brand-rule" />
       </header>
 
-      <main className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-6 md:px-6">
+      <main data-view={view} className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-6 md:px-6">
         {/* Antes de tudo o resto: se os dados não são de agora, isso é a
             primeira coisa a saber, não uma nota de rodapé no fim. */}
         <StaleDataBanner health={getFplDataHealth()} now={nowMs} />
@@ -1409,10 +1394,10 @@ export default async function Home({
           )}
 
           </details>
-          <a className="mt-4 inline-block rounded-lg border border-accent px-4 py-3 text-sm font-semibold text-accent"
+          <Link prefetch={false} className="mt-4 inline-block rounded-lg border border-accent px-4 py-3 text-sm font-semibold text-accent"
              href={viewHref(teamId,"simular")+"#laboratorio"}>
             Abrir laboratório de cenários — Wildcard, Free Hit e transferências
-          </a>
+          </Link>
         </Section>
 
         {/* ================= alerts =================
@@ -1616,7 +1601,7 @@ export default async function Home({
         </Section>
 
         </>)}
-        {view === "analisar" && (<>
+        {view === "analisar" && results && (<>
           <TierHeading label="Resultados" note="o que funcionou e o que melhorar" />
           {teamId===Number(DEFAULT_TEAM_ID) && <Suspense fallback={null}>
             <SeasonComparison events={bootstrap.events} history={decisionHistory}/>
@@ -1668,10 +1653,10 @@ export default async function Home({
           </div>
           <div className="mt-6 border-t border-border pt-5">
             <SubHeading>Benchmark prospetivo — modelo vs. FPL vs. média</SubHeading>
-            <ForwardBenchmarkPanel history={forwardHistory} />
+            <ForwardBenchmarkPanel history={results[1]} />
             <div className="mt-5 border-t border-border pt-4">
               <SubHeading>Experiência A/B — minutos da época vs. minutos recentes</SubHeading>
-              <MinuteABPanel history={minuteABHistory} />
+              <MinuteABPanel history={results[2]} />
               {minuteDecisionComparison && <div className="mt-4 rounded-xl border border-border p-4 space-y-2">
                 <p className="font-semibold text-sm">Impacto experimental nas decisões</p>
                 {!minuteDecisionComparison.comparable
@@ -1710,12 +1695,12 @@ export default async function Home({
 
           <div className="mt-6 border-t border-border pt-5">
             <SubHeading>Precisão do modelo, jornada a jornada</SubHeading>
-            {!accuracyHistory.configured ? (
+            {!results[0].configured ? (
               <p className="text-sm text-text-muted">
                 Precisa da integração Upstash Redis para guardar as previsões
                 antes de cada jornada.
               </p>
-            ) : accuracyHistory.results.length === 0 ? (
+            ) : results[0].results.length === 0 ? (
               <p className="text-sm text-text-muted">
                 Ainda sem jornadas comparadas. Volta aqui depois da próxima
                 jornada terminar.
@@ -1734,7 +1719,7 @@ export default async function Home({
                     </tr>
                   </thead>
                   <tbody>
-                    {accuracyHistory.results.slice(sp.historico==="1"?0:-8).map((r) => (
+                    {results[0].results.slice(sp.historico==="1"?0:-8).map((r) => (
                       <tr key={r.event} className="border-t border-border">
                         <td className="py-2 pr-3">GW{r.event}</td>
                         <td className="py-2 pr-3 text-right font-mono tabular">
@@ -1813,10 +1798,10 @@ export default async function Home({
                 </p>
               </div>
             )}
-            {accuracyHistory.results.length>8 && <p className="mt-3 text-xs text-text-muted">
+            {results[0].results.length>8 && <p className="mt-3 text-xs text-text-muted">
               {sp.historico==="1"
                 ? <a className="text-accent underline" href={`/?team=${teamId}&view=analisar#aprendizagem`}>Mostrar apenas oito jornadas</a>
-                : <a className="text-accent underline" href={`/?team=${teamId}&view=analisar&historico=1#aprendizagem`}>Ver histórico completo ({accuracyHistory.results.length} jornadas)</a>}
+                : <a className="text-accent underline" href={`/?team=${teamId}&view=analisar&historico=1#aprendizagem`}>Ver histórico completo ({results[0].results.length} jornadas)</a>}
             </p>}
           </div>
 

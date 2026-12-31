@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type {ReactNode} from "react";
 
 export default function ActionHero({
@@ -18,7 +19,7 @@ export default function ActionHero({
     {children}
     <div className="action-hero-bottom">
       <a href="#onze" className="action-primary">Ver o meu onze <span aria-hidden>→</span></a>
-      <a href={simHref} className="action-secondary">Comparar com manter</a>
+      <Link prefetch={false} href={simHref} className="action-secondary">Comparar com manter</Link>
     </div>
     {bank!==null&&<p className="action-hero-foot">Orçamento total estimado: £{bank.toFixed(1)}m · Projeções, não pontos garantidos</p>}
   </div>

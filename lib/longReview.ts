@@ -15,10 +15,22 @@ function rerank(line:Line,forecast:Saved){
  const pair=(safe.length>=2?safe:chosen).slice().sort((a,b)=>b[4]-a[4]);
  return {xi,bench,captain:pair[0][0],vice:pair[1][0],hitCost:0,chip:null};
 }
-export async function review(events:FplEvent[],positions:Map<number,number>){
+export async function review(events:FplEvent[],positions:Map<number,number>,horizons:readonly number[]=[1,3,5]){
  const db=getRedis();if(!db||!events.length)return [];
  const keys=events.map(e=>"weekly:v6:"+e.deadline_time);
  const records=await db.mget<(Saved|null)[]>(...keys);
+ // Review only completed windows anchored to a real pre-deadline forecast.
+ // One round trip for all existing results instead of one per window.
+ const tasks=records.flatMap((s,index)=>{
+   if(!s||s.event!==events[index].id||!(s.at<Date.parse(events[index].deadline_time)))return [];
+   return horizons.flatMap(weeks=>{
+     const range=events.slice(index,index+weeks);
+     return range.length===weeks&&range.every(e=>e.finished)
+       ?[{s,index,weeks,range,key:keys[index]+":review:"+weeks}]:[];
+   });
+ });
+ if(!tasks.length)return [];
+ const saved=await db.mget<(Result|null)[]>(...tasks.map(t=>t.key));
  const output:Result[]=[];
  const cache=new Map<number,Map<number,SimulatedPlayer>>();
  async function week(g:number){
@@ -32,13 +44,8 @@ export async function review(events:FplEvent[],positions:Map<number,number>){
   }
   cache.set(g,a);return a;
  }
- for(const [index,s] of records.entries()){
-  if(!s||s.event!==events[index].id||!(s.at<Date.parse(events[index].deadline_time)))continue;
-  for(const weeks of [1,3,5]){
-   const range=events.slice(index,index+weeks);
-   if(range.length!==weeks||!range.every(e=>e.finished))continue;
-   const key=keys[index]+":review:"+weeks;
-   const stored=await db.get<Result>(key);if(stored){output.push(stored);continue}
+ for(const [j,{s,index,weeks,range,key}] of tasks.entries()){
+   const stored=saved[j];if(stored){output.push(stored);continue}
    let gain=0,trade=0,ok=true,pred=0,points=0,minutesError=0,count=0;
    for(const e of range){
     const players=await week(e.id);
@@ -60,12 +67,11 @@ export async function review(events:FplEvent[],positions:Map<number,number>){
    if(!ok)continue;
    const row={event:s.event,weeks,gain,trade:trade-(s.agent.hitCost??0),pred,points,minutesError,count};
    await db.set(key,row,{ex:31536000});output.push(row);
-  }
  }
  return output;
 }
 export async function nextFactor(events:FplEvent[],positions:Map<number,number>){
- const rows=(await review(events,positions)).filter(r=>r.weeks===1).slice(-8);
+ const rows=(await review(events,positions,[1])).slice(-8);
  if(rows.length<4)return 1;
  const actual=rows.reduce((n,r)=>n+r.points,0),expected=rows.reduce((n,r)=>n+r.pred,0);
  return Math.max(.94,Math.min(1.06,(actual+500)/(expected+500)));

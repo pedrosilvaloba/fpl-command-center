@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 
 function parts(ms: number): { value: string; unit: string }[] | null {
   if (ms <= 0) return null;
@@ -42,14 +43,23 @@ export default function CountdownTimer({
   urgentHours?: number;
 }) {
   const [remainingMs, setRemainingMs] = useState<number | null>(null);
+  const router = useRouter();
+  const refreshed = useRef<string | null>(null);
 
   useEffect(() => {
     const deadline = new Date(deadlineIso).getTime();
-    const tick = () => setRemainingMs(deadline - Date.now());
+    const tick = () => {
+      const left = deadline - Date.now();
+      setRemainingMs(left);
+      if (refreshed.current !== deadlineIso && left <= 0 && left > -60000) {
+        refreshed.current = deadlineIso;
+        router.refresh();
+      }
+    };
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [deadlineIso]);
+  }, [deadlineIso, router]);
 
   if (remainingMs === null) {
     return <span className="font-display text-xl font-bold text-white/40">—</span>;

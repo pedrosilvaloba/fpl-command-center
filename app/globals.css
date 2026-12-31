@@ -376,3 +376,13 @@ summary {cursor:pointer; padding-block:.45rem}
  #laboratorio .grid>*{min-width:0}
  #laboratorio .card input,#laboratorio .card select{min-width:0;max-width:100%}
 }
+
+.decision-dock-link{position:relative;display:grid;place-items:center;min-height:44px;touch-action:manipulation}
+.decision-dock-settings{padding:0}
+.decision-dock-settings.decision-dock-current{color:#23122a}
+.decision-dock-link:active,.decision-dock-link:has(.dock-progress){background:#ffffff28;color:#fff}
+.dock-progress{position:absolute;inset:auto 10% 3px;height:3px;border-radius:4px;background:#bafc62}
+@media(prefers-reduced-motion:no-preference){
+ .dock-progress{animation:dock-feedback .7s ease-in-out infinite alternate}
+ @keyframes dock-feedback{from{transform:scaleX(.32)}to{transform:scaleX(1)}}
+}

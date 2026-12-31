@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ScoredPlayer } from "@/lib/recommend";
 
@@ -331,7 +332,7 @@ export default function MyTeamPanel({
               ))}
             </div>
           </div>
-          <a className="text-accent underline" href={"?team="+teamId+"&view=hoje#fazer"}>Ver plano com custos e transferências livres</a>
+          <Link prefetch={false} className="text-accent underline" href={"/?team="+teamId+"&view=hoje#fazer"}>Ver plano com custos e transferências livres</Link>
         </div>
       )}
     </div>

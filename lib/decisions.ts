@@ -275,13 +275,13 @@ export async function getDecisionHistory(): Promise<DecisionHistory> {
       .map((x) => Number(x))
       .filter((n) => Number.isInteger(n))
       .sort((a, b) => b - a);
-    const rows = await Promise.all(
-      events.map(async (event) => ({
-        event,
-        advice: (await redis.get<AdviceRecord>(ADVICE_KEY(event))) ?? null,
-        outcome: (await redis.get<OutcomeRecord>(OUTCOME_KEY(event))) ?? null,
-      }))
-    );
+    const [advice, outcomes] = events.length ? await Promise.all([
+      redis.mget<(AdviceRecord|null)[]>(...events.map(n=>ADVICE_KEY(n))),
+      redis.mget<(OutcomeRecord|null)[]>(...events.map(n=>OUTCOME_KEY(n))),
+    ]) : [[],[]];
+    const rows = events.map((event,j) => ({
+      event, advice:advice[j]??null, outcome:outcomes[j]??null,
+    }));
     const settled = rows.filter((r) =>
       r.outcome?.settlement && Math.abs(r.outcome.settlement.officialDelta) <= 1
     );
@@ -295,4 +295,3 @@ export async function getDecisionHistory(): Promise<DecisionHistory> {
     return { configured: true, rows: [], totalDiff: 0, settled: 0 };
   }
 }
-
