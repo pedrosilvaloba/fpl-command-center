@@ -8,7 +8,7 @@ const plain=(s:string)=>s.replace(/<[^>]+>/g," ").replace(/&#(?:39|039|8217);|&a
 const norm=(s:string)=>plain(s).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]/g,"");
 type Vote={source:string;url:string;team:number;ids:number[];notes:Record<number,string>;at:number};
 type Pool={element:FplElement;team:FplTeam}[];
-const aliases:Record<string,string[]>={MUN:["Man Utd","Manchester United"],MCI:["Man City","Manchester City"],TOT:["Tottenham Hotspur","Spurs"],WOL:["Wolverhampton Wanderers"],NFO:["Nottingham Forest","Nottm Forest"],BHA:["Brighton and Hove Albion","Brighton & Hove Albion"],WHU:["West Ham United"],NEW:["Newcastle United"],BOU:["AFC Bournemouth"],LEE:["Leeds United"]};
+const aliases:Record<string,string[]>={HUL:["Hull"],IPS:["Ipswich"],COV:["Coventry"],AVL:["Aston Villa","AV","AST"],CRY:["Palace","CP"],SUN:["Sunderland"],MUN:["Man Utd","Manchester United"],MCI:["Man City","Manchester City"],TOT:["Tottenham Hotspur","Spurs"],WOL:["Wolverhampton Wanderers"],NFO:["Nottingham Forest","Nottm Forest"],BHA:["Brighton and Hove Albion","Brighton & Hove Albion"],WHU:["West Ham United"],NEW:["Newcastle United"],BOU:["AFC Bournemouth"],LEE:["Leeds United"]};
 export function parseXI(html:string,index:number,pool:Pool,fx:FplFixture[],at:number){
  const rows:Vote[]=[];
  const teams=[...new Map(pool.map(p=>[p.team.id,p.team])).values()];
@@ -19,13 +19,16 @@ export function parseXI(html:string,index:number,pool:Pool,fx:FplFixture[],at:nu
  const clubs=Array.from(block.matchAll(/class="lineup__abbr[^"]*"[^>]*>([^<]+)/gi),x=>norm(x[1]));
  for(const [side,chunk] of chunks.entries()){
  const text=plain(chunk);
- const club=index?teams.find(t=>names(t).includes(clubs[side])):teams.find(t=>names(t).includes(norm(block.match(/<h2[^>]*>([\s\S]*?)<\/h2>/i)?.[1]??"")));
+ const codeHint=block.match(/data-team-code="([a-z]+)"/i)?.[1]?.toUpperCase();
+ const club=index?teams.find(t=>names(t).includes(clubs[side])):teams.find(t=>t.short_name===codeHint||names(t).includes(norm(block.match(/<h2[^>]*>([\s\S]*?)<\/h2>/i)?.[1]??"")));
  if(!club)continue;
  const games=fx.filter(f=>[f.team_h,f.team_a].includes(club.id));
  if(games.length!==1)continue;
  const game=games[0],opp=teams.find(t=>t.id===(game.team_h===club.id?game.team_a:game.team_h));
  if(!opp||!game.kickoff_time||Date.parse(game.kickoff_time)<=at)continue;
  if(index?!names(opp).includes(clubs[1-side]):!names(opp).includes(norm(text.match(/Next Match\s*:?\s*(.*?)\s*\([HA]\)/i)?.[1]??"")))continue;
+ if(index&&((side===0)!==(game.team_h===club.id)))continue;
+ if(!index&&text.match(/Next Match[^()]*\(([HA])\)/i)?.[1]!== (game.team_h===club.id?"H":"A"))continue;
  const roster=pool.filter(x=>x.team.id===club.id).map(x=>x.element);
  const lineup=index?chunk.split(/lineup__title|<\/ul>/i)[0]:chunk;
  const labels=index?Array.from(lineup.matchAll(/<a[^>]*title="([^"]+)"[^>]*\/soccer\/player\//gi),m=>m[1]):Array.from(lineup.matchAll(/class="player-name[^"]*"[^>]*>([^<]+)/gi),m=>m[1]);
@@ -68,7 +71,10 @@ export async function collect(pool:Pool,fx:FplFixture[],deadline:string,now:numb
  return parseXI((await r.text()).slice(0,1500000),n,pool,fx,now);
  }catch{return []}
  }))).flat();
- if(rows.length&&Date.now()<end)await db.set(key,rows,{ex:31536000});
+ if(rows.length&&Date.now()<end){
+   await db.set(key+":first",rows,{nx:true,ex:31536000});
+   await db.set(key,rows,{ex:31536000});
+ }
  return rows;
 }
 export async function learn(events:{id:number;deadline_time:string;finished:boolean}[]){

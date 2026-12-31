@@ -43,7 +43,7 @@ async function generate(input:Input, data:object, count:number, signature:string
   const end=Date.parse(input.deadline);
   const slot=timeSlot(input.now,end);
   if(!redis||!slot||process.env.VERCEL_ENV!=="production")return "Serviço indisponível";
-  const key="weekly:lead:v8:"+input.deadline+":"+slot;
+  const key="weekly:lead:v9:"+input.deadline+":"+slot;
   const cached=await redis.get<Result>(key);
   if(cached?.signature===signature)return cached;
   const disabled="weekly:openai:blocked";
@@ -144,6 +144,16 @@ export default async function decideWeekly(i:Input){
   const candidates=[...new Set(choices.map(c=>c.plan))];
   const elite=i.elite?.event===previous?i.elite:null;
   const rivals=i.rivals.filter(r=>!r.isMe);
+  const opponent=rivals.find(r=>r.rank===target?.target);
+  const rivalIds=opponent?.projectionXi??(opponent?.temporary?[]:opponent?.xi)??[];
+  const pressure=(plan:TransferPlan)=>{
+    const common=plan.xi.filter(p=>rivalIds.includes(id(p)));
+    const extras=plan.xi.filter(p=>!rivalIds.includes(id(p)));
+    const against=pool.filter(p=>rivalIds.includes(id(p))&&!plan.xi.some(x=>id(p)===id(x)));
+    if(rivalIds.length!==11||extras.length!==against.length)return null;
+    const sum=(ps:ScoredPlayer[])=>ps.reduce((a,x)=>a+xp(x),0);
+    return {comuns:common.length,ganhoSemCap:rnd(sum(extras)-sum(against)-plan.hitCost),diferenciais:extras.map(name),riscos:against.map(name)};
+  };
   const hours=(Date.parse(i.deadline)-now)/3600000;
   const freshHours=hours<=2?1/3:hours<=12?1:6;
   let latest=i.news;
@@ -183,14 +193,14 @@ export default async function decideWeekly(i:Input){
   const forecast3=(plan:TransferPlan)=>plan.xi.reduce((n,p)=>n+[0,1,2].filter(j=>j+i.event<=38).reduce((a,j)=>a+projectPlayer(p,i.event+j,i.expectations,i.event),0),0);
   const mid=(p:TransferPlan)=>rnd(forecast3(p)-forecast3(neutral)-p.hitCost);
   const options=candidates.map(p=>({
-    estrategia:routes.describe(p),stress:audit(p,neutral),wildcard:p.key==="wildcard",ganho3J:mid(p),
+    rivalSeRepetirOnze:pressure(p),estrategia:routes.describe(p),stress:audit(p,neutral),wildcard:p.key==="wildcard",ganho3J:mid(p),
     trocas:p.moves.map(m=>[name(m.out),name(m.in)]),onze:p.xi.map(x=>name(x)),banco:p.bench.map(x=>name(x)),
     ganhoAgoraSemCap:round(p.xiNextPoints-neutral.xiNextPoints-p.hitCost),ganhoModelo5J:p.netGainVsHold,
     margem5J:round(p.requiredEdge),saldoM:p.bankAfterM,custoHit:p.hitCost,
     escolhas:choices.filter(c=>c.plan===p).map(c=>({choice:c.id,cap:name(c.captain),vice:name(c.vice)}))
   }));
   const signals=process.env.OPENAI_API_KEY?await press(articles,i.pool,now).catch(()=>[]):[];
-  const context=signals.filter(a=>!a.status.startsWith("Referência no título")&&players.some(p=>("id" in a&&a.id?p.id===a.id:p.nome.startsWith(a.name+" (")))).slice(0,36)
+  const context=signals.filter(a=>!a.status.startsWith("Referência no título")&&players.some(p=>("id" in a&&a.id?p.id===a.id:p.nome.startsWith(a.name+" (")))).sort((a,b)=>Number(ownIds.has(b.id??0))-Number(ownIds.has(a.id??0))).slice(0,36)
     .map(a=>({ref:articles.findIndex(x=>x.url===a.url)+1,nome:a.name,estado:a.status,fontes:new Set(signals.filter(x=>x.name===a.name&&x.status===a.status).map(x=>x.source)).size,excerto:a.context})).filter(a=>a.ref>0);
   const adiar=i.deferral?.deferredMoves.length?{
     livres:i.deferral.freeNextWeek,hipotese:i.deferral.deferredMoves,ganhoAjustado5J:i.deferral.deferredGain,
@@ -213,7 +223,7 @@ export default async function decideWeekly(i:Input){
   const result=await generate(i,data,articles.length,signature,choices,lab).catch(()=>"IA indisponível · dados do modelo");
   const answer=typeof result==="string"?null:result.brief;
   const chosen=choices.find(c=>c.id===answer?.choice);
-  const selected=chosen&&typeof result!=="string"?resolve(lab,chosen,result.request):undefined;
+  const selected=chosen&&typeof result!=="string"&&Date.now()<Date.parse(i.deadline)?resolve(lab,chosen,result.request):undefined;
   const plan=selected?.plan??base;
   const captain=selected?.captain??i.captain, vice=selected?.vice??i.vice;
   const armband=selected?[selected.captain,selected.vice].map((p,n)=>
@@ -224,6 +234,7 @@ export default async function decideWeekly(i:Input){
   const links=articles.filter(a=>[...candidates.flatMap(p=>p.squad),...base.squad,...hold.squad].some(p=>{
     return signals.some(s=>s.url===a.url&&"id" in s&&s.id===id(p)&&!s.status.startsWith("Referência no título"));
   })).slice(0,3);
+  const match=pressure(plan);
   const chosenPath=routes.describe(plan).ponte;
   const auditResult=audit(plan,selected?neutral:hold);
   const panel=<section className="my-4 space-y-3 rounded-xl border border-accent/40 bg-surface-2 p-4 text-sm leading-relaxed">
@@ -240,8 +251,12 @@ export default async function decideWeekly(i:Input){
         {p.titularidade?.signals.map(s=><a key={s.url} className="block underline" href={s.url}>{s.source} · {s.xi?"prevê titular":"fora do onze previsto"}</a>)}
         {!p.titularidade?.signals.length&&<p>Sem onze externo validado</p>}
         {p.aviso&&<p>FPL · {p.aviso}</p>}</div>)}
+      {match&&<p>Se o rival na posição {opponent?.rank} repetir o onze, tens {match.comuns} jogadores em comum. Diferencial estimado sem capitães · {match.ganhoSemCap} pts. Riscos · {match.riscos.join(", ")||"sem diferenças"}.</p>}
       <p>Amostra top 1000 · {top.managers} equipas, {similar.managers} com pelo menos sete jogadores em comum.</p>
     </details>
+    {context.length>0&&<details className="text-xs"><summary>Imprensa · {context.length} indícios individuais</summary>
+      {context.map((a,j)=><p key={j} className="my-2">{a.nome} · {a.estado} · <a href={articles[a.ref-1].url} className="underline">{articles[a.ref-1].source} · {articles[a.ref-1].publishedAt.slice(0,10)}</a></p>)}
+    </details>}
     {plan.moves.length>0&&<p>Onze vs. manter · <b>{gain>0?"+":""}{gain.toFixed(1)} pts nesta jornada</b> após penalizações, sem braçadeira nem chips.</p>}
     {plan.moves.length>0&&Math.abs(plan.netGainVsHold-plan.requiredEdge)<0.5&&<p className="text-xs">Decisão apertada · ganho estimado de {plan.netGainVsHold.toFixed(1)} pts em cinco jornadas para um limiar de {plan.requiredEdge.toFixed(1)} pts.</p>}
     {cap&&<p><b>{cap.nome}</b> · J{previous} · {rivals.length?cap.capLiga+" de "+rivals.length+" rivais deram-lhe a braçadeira":"sem dados da liga"}{elite?" · "+cap.eliteCapPct+"% de capitães na elite":""}</p>}
@@ -289,6 +304,6 @@ export default async function decideWeekly(i:Input){
       {players.map(p=><div key={p.nome} className="border-t border-border py-2 text-xs">{p.nome} · {p.xp} xP · {p.min??"—"} min previstos · saldo {p.saldo} · onze da liga {p.onzeLiga}/{rivals.length} · elite {p.elitePct??"—"}%{p.aviso?" · FPL · "+p.aviso:""}</div>)}
     </details>
   </section>;
-  return {panel,selected,archive:{model,system,data,choice:answer?.choice,request:typeof result==="string"?null:result.request,generatedAt:typeof result==="string"?null:result.at},chip:typeof result==="string"?undefined:result.chip,tokens:typeof result==="string"?0:result.tokens,status:typeof result==="string"?result:undefined,reason:answer?.reason,armband,sources:articles.map(a=>[a.url,a.publishedAt])};
+  return {panel,selected,archive:{model,system,data,sourceTimes:votes.map(x=>[x.source,x.team,x.at]),choice:answer?.choice,request:typeof result==="string"?null:result.request,generatedAt:typeof result==="string"?null:result.at},chip:typeof result==="string"?undefined:result.chip,tokens:typeof result==="string"?0:result.tokens,status:typeof result==="string"?result:undefined,reason:answer?.reason,armband,sources:articles.map(a=>[a.url,a.publishedAt])};
  }catch{return null}
 }

@@ -92,7 +92,31 @@ export async function run(g:number,test:number,ai:boolean,f:Frame){
  const s=before?.state??core.initial;
  const {c,a,b,reset,defaults,describe}=prepare(f,g,test,s);
  let A=a,B=defaults(b),C=g===1?a:defaults(reset),tokens=0,calls=0;
- if(ai)throw Error("inativo");
+ if(ai){
+ if(!process.env.OPENAI_API_KEY||process.env.VERCEL_ENV!=="production")throw Error("configuração");
+ const mandate:Record<number,string>={
+ 2:"Evaluate finishing vs creation xG and xA per 90, role shifts and teammates, shrink small samples. Only depart from plan 0 for football evidence.",
+ 3:"Consider only minutes uncertainty, previous match load, rotation, likely starters and competition for minutes. Do not invent press or news.",
+ 5:"Prioritise the best rolling squad. Consider financing a premium over two weeks, rolling transfers, wildcard now vs gradual rebuild and opportunity costs of expiring chips.",
+ 6:"Audit plan 0. Seek the strongest counterargument and only deviate to a more robust choice. Stress fields: 20% acquisition downside, outgoing recovery, net 5-week margin under both. Stress not comparable across chips.",
+ 7:"Integrate finishing, creation, minutes, rotation, 1 and 5-week planning, gradual upgrades vs wildcard, saving for a premium and chip expiry. Audit every choice against downside stress [20% acquisition loss, outgoing recovery, net 5wk under both excluding chip]. Do not assume missing press or manager data."};
+ const prompt="Independent FPL replay, data only before deadline. "+mandate[test]+" Plan 0 is mathematical reference. Never use outside knowledge. C resets to permanent squad before transfers each week. B is independent rolling management with one chip set until GW19. A fixed squad and fixed chip. Never transfer information between tasks. Optimise XI, captain and first reserve. No real outcomes. Players: ID, position 1 GK to 4 FWD, next xP, xP5, minutes, form, price, armband score, multi goal risk, haul risk, fixtures, optional profile and trend. Recent: ID, frozen minutes or null, prior minutes. Plans: index, chip, hit, free next, bank tenths, XI, bench, captain, vice, next xP and 5 week xP net of hits excluding chips and captain. Style 0 default, 1 safety, 2 upside. Captain, start, first: valid player ID or 0 to use optimiser. Do not force a starter unless strong evidence. Choose independently.";
+ const payload={week:g,C:describe(reset),Cfree:f.entry.state.free,Cused:f.entry.state.used,B:describe(b),Bfree:s.free,Bused:s.used,A:describe({choices:[a],slot:[],hold:a})};
+ const field=(n:number)=>({type:"object",additionalProperties:false,required:["plan","captain","style","start","first"],properties:{plan:{type:"integer",enum:Array.from({length:n},(_,i)=>i)},style:{type:"integer",enum:[0,1,2]},captain:{type:"integer"},start:{type:"integer"},first:{type:"integer"}}});
+
+ if(!await db.set(k+":lock",1,{nx:true,ex:125}))throw Error("busy");
+ const limit=Number(await db.get(tag+"authorised")??0);
+ if(!limit||!await db.eval("local n=tonumber(redis.call('GET',KEYS[1]) or 0); if n>=tonumber(ARGV[1]) then return 0 end; redis.call('INCR',KEYS[1]);return 1",[tag+"count"],[Math.min(108,limit)]))throw Error("limite");
+ const response=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",cache:"no-store",signal:AbortSignal.timeout(60000),
+ headers:{Authorization:"Bearer "+process.env.OPENAI_API_KEY,"Content-Type":"application/json"},
+ body:JSON.stringify({model:"gpt-6-luna",store:false,reasoning_effort:"low",max_completion_tokens:2400,messages:[{role:"system",content:prompt},{role:"user",content:JSON.stringify(payload)}],response_format:{type:"json_schema",json_schema:{name:"study",strict:true,schema:{type:"object",additionalProperties:false,required:["A","B","C"],properties:{C:field(reset.choices.length),A:field(1),B:field(b.choices.length)}}}}})});
+ if(!response.ok)throw Error("API "+response.status);
+ const reply=await response.json();
+ const answer=JSON.parse(reply.choices[0].message.content);
+
+ A=t.apply(c,[a],answer.A);B=t.apply(c,b.choices,answer.B);C=g===1?A:t.apply(c,reset.choices,answer.C);
+ tokens=reply.usage?.total_tokens??0;calls=1;
+ }
  const points=[A,B,C].map(o=>core.score(c,o));
  const row:Result={g,test,real:c.check,points,state:B.state,tokens,calls,minutes:f.frozen.size,estimated:f.entry.estimated};
  await db.set(k,row,{ex:31536000,nx:true});

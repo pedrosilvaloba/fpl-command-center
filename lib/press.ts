@@ -24,13 +24,13 @@ export function extractPress(html:string,article:EditorialFinding,players:Scored
        :/doubt|assess|late test|wait and see|not sure|struggl|injur|fitness|knock/i.test(sentence)?"Disponibilidade por confirmar"
        :/rotation|rotate|minutes|rested|start|bench/i.test(sentence)?"Atenção aos minutos"
        :/back in training|available|recovered|fit again/i.test(sentence)?"Possível regresso":role?"Indício de alteração de função · confirmar na fonte":null;
-     if(!status)continue;
+     if(!status&&!/press conference|manager|confirmed|coach|said|explained|training|available|squad|selection/i.test(sentence))continue;
      const para=paras.find(v=>v.includes(sentence));
      const ix=para?paras.indexOf(para):-1;
      const attribution=ix>0&&/said|manager|coach|conference|asked|speaking|confirmed/i.test(paras[ix-1])?paras[ix-1].slice(-180):"";
      const context=[attribution,para?.slice(Math.max(0,para.indexOf(sentence)-100),para.indexOf(sentence)+360),ix>=0&&/said|asked|confirmed|explained/i.test(para??"")?paras[ix+1]?.slice(0,190):""].filter(Boolean).join(" ");
-     found.push({id:p.element.id,club:p.team?.short_name,name:p.element.web_name,status,source:article.source,url:article.url,at:article.publishedAt,context:(context||sentence).trim().slice(0,720)});
-     break;
+     found.push({id:p.element.id,club:p.team?.short_name,name:p.element.web_name,status:status??"Declaração a interpretar",source:article.source,url:article.url,at:article.publishedAt,context:(context||sentence).trim().slice(0,720)});
+     if(found.filter(x=>x.id===p.element.id).length>=2)break;
    }
  }
  return found;
@@ -56,7 +56,7 @@ export async function press(articles:EditorialFinding[],players:ScoredPlayer[],n
   /team news|injur|press conference|fitness|fpl notes|live updates|early team|champions league|europa league|fa cup|carabao|rotation|suspended|team update|predicted|line.up|starting xi|team previews|pressers|manager update/i.test(a.title))
   .sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt)).slice(0,18);
  const reports=await Promise.all(relevant.map(async a=>{
-   const key="fpl:press:v8:"+a.url;
+   const key="fpl:press:v9:"+a.url;
    try{
     const cached=await db.get<Signal[]>(key);
     if(cached)return cached;
