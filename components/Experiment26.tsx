@@ -7,7 +7,7 @@ function Table({study,ai}:{study:Study;ai:boolean}){
  const real=base.reduce((n,x)=>n+x.real,0);
  const n=base.filter(x=>x.minutes>0).length;
  return <>
- <p className="my-2 text-xs">{ai?"Decisões da IA":"Controlo por regras, sem novas decisões da IA"} · {base.length}/18 jornadas · {study.closed?"J18 fechada":"J18 provisória"}</p>
+ <p className="my-2 text-xs">{ai?"Decisões da IA":"Controlo por regras, sem novas decisões da IA"} · {base.length}/18 jornadas · {study.verified} onzes reverificados · {study.closed?"J18 fechada":"J18 provisória"}</p>
  <table className="w-full text-xs tabular-nums text-right">
  <thead><tr><th className="text-left">Teste</th>{["A","B","C"].map(x=><th key={x}>{x}</th>)}</tr></thead>
  <tbody>{names.map((name,i)=>{
@@ -26,12 +26,32 @@ function Table({study,ai}:{study:Study;ai:boolean}){
  })}</div>)}
  </details></>
 }
+function Effect({rules,ai}:{rules:Study;ai:Study}){
+ return <div className="space-y-2 text-xs">
+ <h3 className="mt-4 font-bold">O que mudou com a IA?</h3>
+ <p>Mesmo módulo, com e sem IA. Na gestão livre os planteis podem divergir. As diferenças acumuladas incluem esse efeito.</p>
+ {ai.group.slice(1).map((a,i)=>{
+ const b=rules.group[i+1];
+ if(a.length!==18||b.length!==18)return null;
+ const sum=(j:number)=>a.reduce((n,x,k)=>n+x.scores[j]-b[k].scores[j],0);
+ return <details key={i} className="rounded-lg bg-surface-2 p-2"><summary className="cursor-pointer">{names[a[0].test-1]} · {["A","B","C"].map((x,j)=>x+" "+delta(sum(j))).join(" · ")}</summary>
+ <p className="mt-2">{a.reduce((v,x)=>v+x.calls,0)} decisões pagas · {a.reduce((v,x)=>v+x.tokens,0)} tokens. Cada linha mostra regra → IA.</p>
+ {["A","B","C"].map((format,j)=><details key={j} className="my-2"><summary>{format} · {delta(sum(j))} pts</summary>
+ {a.map((x,k)=>{
+ const y=b[k],d=x.scores[j]-y.scores[j];
+ const desc=(r:typeof x)=>[r.chips[j],"C "+r.captains[j],j&&k&&r.moves[j].trim()!=="→"?r.moves[j]:"",r.hits[j]?"−"+r.hits[j]:""].filter(Boolean).join(" · ");
+ return <div className="border-t border-border py-2" key={x.g}><b>J{x.g} · {y.scores[j]} → {x.scores[j]} ({delta(d)})</b><p>Regra · {desc(y)}</p><p>{x.calls?"IA":"Sem dados adicionais"} · {desc(x)}</p></div>
+ })}
+ </details>)}</details>
+ })}
+ </div>
+}
 export default async function Experiment26(){
  const [rules,ai]=await Promise.all([results(false).catch(()=>null),results(true).catch(()=>null)]);
  if(!rules?.group[0].length)return null;
  const ready=!!ai?.group.slice(1).some(x=>x.length===18);
  return <section className="space-y-2 border border-border rounded-xl p-4" id="laboratorio">
  <h2 className="font-bold text-lg">Contributo de cada módulo</h2>
- {ready&&ai?<><Table study={ai} ai/><details><summary>Controlo sem IA</summary><Table study={rules} ai={false}/></details></>:<Table study={rules} ai={false}/>}
+ {ready&&ai?<><Table study={ai} ai/><Effect rules={rules} ai={ai}/><details><summary>Controlo sem IA</summary><Table study={rules} ai={false}/></details></>:<Table study={rules} ai={false}/>}
  </section>
 }

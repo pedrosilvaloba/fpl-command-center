@@ -5,7 +5,8 @@ import {refine,id,min,xp,rnd,arm,total} from "./strategy26";
 import {bridges} from "./paths26";
 import {evidence} from "./roleEvidence";
 import type {ForwardSnapshot} from "./forwardbenchmark";
-import {rounds} from "./replayData";
+import {simulateLineup,type SimulatedPlayer} from "./lineupsettlement";
+import {rounds,source} from "./replayData";
 import {refresh18} from "./thirdResults";
 type C=Awaited<ReturnType<typeof core.context>>;
 type O=ReturnType<typeof core.option>;
@@ -128,11 +129,45 @@ export async function run(g:number,test:number,ai:boolean,f:Frame){
  await db.set(k,row,{ex:31536000,nx:true});
  return row;
 }
+async function verify(group:Result[][],ai:boolean){
+ const db=getRedis()!;
+ const n=group.flat().length*3;
+ if(!n||!group.every(a=>a.length===18||!a.length))return 0;
+ const k=tag+"proof:"+Number(ai)+":"+group.map(a=>a[0]?.test??0).join(".");
+ if(await db.get<number>(k)===n)return n;
+ const {b,weeks}=await source();
+ const positions=new Map(b.elements.map(x=>[x.id,x.element_type]));
+ let count=0;
+ for(const [j,w] of weeks.entries()){
+ const players=new Map<number,SimulatedPlayer>(w.live.map(([id,minutes,points])=>[id,{id,minutes,points,position:positions.get(id) as SimulatedPlayer["position"]}]));
+ const actual=w.p.picks.reduce((v,x)=>v+players.get(x.element)!.points*x.multiplier,0)-w.p.entry_history.event_transfers_cost;
+ for(const a of group){
+ if(!a.length)continue;
+ const row=a[j];
+ if(row.g!==j+1||row.real!==actual||row.points.length!==3)throw Error("divergência de jornada");
+ for(const [format,x] of row.points.entries()){
+ const calc=simulateLineup({...x.line,chip:x.chip,hitCost:x.hit,players});
+ if(!calc.reliable||calc.points!==x.pts)throw Error("pontuação J"+row.g);
+ const used=[...x.line.xi,...x.line.bench];
+ if(format===0&&(w.p.picks.some(p=>!used.includes(p.element))||x.chip!==(w.p.active_chip??"")||x.hit!==w.p.entry_history.event_transfers_cost))throw Error("plantel A");
+ if(format===1){
+ const s=row.state,prev=a[j-1]?.state;
+ if(s.bank<0||s.free>5||s.free<0||new Set(s.used).size!==s.used.length||Object.keys(s.paid).length!==15)throw Error("estado B");
+ if(x.chip==="freehit"?(!prev||JSON.stringify(prev.paid)!==JSON.stringify(s.paid)||prev.bank!==s.bank):used.some(i=>!(i in s.paid)))throw Error("plantel B");
+ }
+ count++;
+ }
+ }
+ }
+ if(count===n)await db.set(k,n,{ex:604800});
+ return count;
+}
 export async function results(ai:boolean){
  const db=getRedis();if(!db)return null;
  const rows=await Promise.all([1,2,3,5,6,7].map(test=>db.mget<(Result|null)[]>(...rounds.map(g=>key(g,test,test!==1&&ai)))));
  const group=rows.map(a=>a.filter((x):x is Result=>!!x));
+ const verified=await verify(group,ai).catch(()=>0);
  const last=group.flat().filter(x=>x.g===18);
  const closed=last.length?await refresh18(last,last.flatMap(x=>x.points)).catch(()=>false):false;
- return {closed,group:group.map(a=>a.map(x=>({g:x.g,test:x.test,real:x.real,scores:x.points.map(y=>y.pts),chips:x.points.map(y=>y.chip),calls:x.calls,tokens:x.tokens,minutes:x.minutes,estimated:x.estimated})))};
+ return {verified,closed,group:group.map(a=>a.map(x=>({g:x.g,test:x.test,real:x.real,scores:x.points.map(y=>y.pts),chips:x.points.map(y=>y.chip),captains:x.points.map(y=>y.cap),moves:x.points.map(y=>y.buy.length>5?y.buy.length+" entradas":y.sell.join(", ")+" → "+y.buy.join(", ")),hits:x.points.map(y=>y.hit),calls:x.calls,tokens:x.tokens,minutes:x.minutes,estimated:x.estimated})))};
 }

@@ -42,13 +42,20 @@ export function pathways(c:Context,fixtures:Parameters<typeof projectPlayer>[2])
  if(c.event<38&&c.state.freeTransfers>0)for(const r of bridges(c.pool,c.hold.squad,c.state.bankM,p=>costs.get(id(p))??p.priceM)){
   const windows=gains(r.a,r.b),wait=gains(c.hold.squad,r.b);
   const k=key(r.a);
+  if(c.state.freeTransfers>=2){
+   const both=makePlan("gratuitas","Financiar e reforçar já",r.b,c.hold.squad,c.state,costs,0,new Set(),new Set(),0);
+   both.netGainVsHold=rnd(both.xiWindowPoints-c.hold.xiWindowPoints-2);
+   both.requiredEdge=c.event<=4?10:4;
+   if(both.moves.length===2&&both.bankAfterM>=0&&both.netGainVsHold>=both.requiredEdge&&both.xiNextPoints>=c.hold.xiNextPoints&&!options.some(x=>key(x.squad)===key(r.b)))options.push(both);
+   if(options.length>=3)break;
+  }
   if(windows[0]<-2||windows.at(-1)!<4||windows.at(-1)!<wait.at(-1)!-.5||paths.has(k))continue;
   const p=makePlan("gratuitas","Financiar reforço",r.a,c.hold.squad,c.state,costs,0,new Set(),new Set(),0);
   if(p.bankAfterM<0||p.moves.length!==1)continue;
   p.netGainVsHold=rnd(p.xiWindowPoints-c.hold.xiWindowPoints);
   paths.set(k,{next:r.second.element.web_name+" → "+r.premium.element.web_name,cash:r.cash,windows,wait});
   options.push(p);
-  if(options.length===2)break;
+  if(options.length>=3)break;
  }
  return {options,describe:(p:Plan)=>({horizontes:[...new Set([1,3,5,8].map(x=>Math.min(x,n)))],ganhos:gains(p.squad,p.squad,p.hitCost),ponte:paths.get(key(p.squad))})};
 }

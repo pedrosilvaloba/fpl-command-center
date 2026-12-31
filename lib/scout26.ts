@@ -95,23 +95,25 @@ export async function learn(events:{id:number;deadline_time:string;finished:bool
  return result;
  }))).flat();
 }
-export function assess(p:P,votes:Vote[],scores:Awaited<ReturnType<typeof learn>>){
+export function assess(p:P,votes:Vote[],scores:Awaited<ReturnType<typeof learn>>,starts:(number|null)[]=[]){
  const e=p.element;
  const signals=votes.filter(v=>v.team===e.team).map(v=>{
  const hist=scores.filter(s=>s.source===v.source);
  const rate=(hist.reduce((n,x)=>n+x.correct,0)+40)/(hist.reduce((n,x)=>n+x.n,0)+50);
  return {source:v.source,xi:v.ids.includes(e.id),notes:v.notes[e.id],reliability:rnd(rate),url:v.url};
  });
- const prior=p.pStart??Math.min(p.pPlay,min(p)/82);
+ const initial=p.pStart??Math.min(p.pPlay,min(p)/82);
+ const recent=starts.slice(-5).filter((x):x is number=>x===1||x===0);
+ const prior=recent.length>=3?Math.min(p.pPlay,(8*initial+recent.reduce((a,x)=>a+x,0))/(8+recent.length)):initial;
  const conflict=new Set(signals.map(s=>s.xi)).size>1;
  const weight=signals.reduce((n,x)=>n+x.reliability,0);
  const share=weight?signals.reduce((n,x)=>n+(x.xi?x.reliability:0),0)/weight:prior;
  const blocked=e.chance_of_playing_next_round===0||!p.pPlay;
  const blend=conflict?.08:signals.length>=2?.38:.18;
  const start=blocked?0:Math.min(p.pPlay,Math.max(0,prior+(share-prior)*blend));
- const minutes=blocked?0:Math.max(0,Math.min(90,min(p)+65*(start-prior)));
+ const minutes=blocked?0:Math.max(0,Math.min(90,min(p)+65*(start-initial)));
  const role=p.contextForm?.role;
  const shift=role?.trend.startsWith("Mais ")?0.035:role?.trend.startsWith("Menor ")?-.035:0;
  const next=blocked?0:rnd(xp(p)*(1+shift)*Math.min(1.2,Math.max(.55,(minutes+15)/(min(p)+15))));
- return {signals,conflict,prior:rnd(prior),start:rnd(start),minutes:Math.round(minutes),next,shift};
+ return {signals,conflict,starts,prior:rnd(prior),start:rnd(start),minutes:Math.round(minutes),next,shift};
 }

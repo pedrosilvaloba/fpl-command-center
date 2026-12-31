@@ -24,7 +24,7 @@ import type {DecisionHistory} from "@/lib/decisions";
 import type {ScoredPlayer} from "@/lib/recommend";
 import {timeSlot,validBrief} from "@/lib/weeklyPolicy";
 
-type Input={wc?:TransferPlan;fixtures:FplFixture[];
+type Input={recentStarts?:Record<string,{starts:(number|null)[]}>;wc?:TransferPlan;fixtures:FplFixture[];
  expectations:Parameters<typeof projectPlayer>[2];state:SquadState;odds:boolean;event:number; deadline:string; now:number; plan:TransferPlan; hold:TransferPlan;
  captain?:ScoredPlayer; vice?:ScoredPlayer; elite:EliteSnapshot|null; rivals:RivalSquad[];
  news:ExternalResearchReport|null; history:DecisionHistory; free:number; deferral:DeferredPlan|null;
@@ -42,8 +42,8 @@ async function generate(input:Input, data:object, count:number, signature:string
   const redis=getRedis();
   const end=Date.parse(input.deadline);
   const slot=timeSlot(input.now,end);
-  if(!redis||!slot||process.env.VERCEL_ENV!=="production")return "Serviço indisponível";
-  const key="weekly:lead:v9:"+input.deadline+":"+slot;
+  if(!redis||!slot||Date.now()>=end||process.env.VERCEL_ENV!=="production")return "Serviço indisponível";
+  const key="weekly:lead:v10:"+input.deadline+":"+slot;
   const cached=await redis.get<Result>(key);
   if(cached?.signature===signature)return cached;
   const disabled="weekly:openai:blocked";
@@ -115,10 +115,10 @@ export default async function decideWeekly(i:Input){
   const ownIds=new Set(hold.squad.map(id));
   const top=summariseElite(previous,group??[]);
   const similar=summariseElite(previous,(group??[]).filter(s=>s.picks.filter(k=>ownIds.has(k)).length>=7));
-  const view=new Map(i.pool.map(p=>[id(p),assess(p,votes,scores)]));
+  const view=new Map(i.pool.map(p=>[id(p),assess(p,votes,scores,i.recentStarts?.[id(p)]?.starts)]));
   const pool=i.pool.map(p=>{
     const v=view.get(id(p))!;
-    if(!i.fixtures.length||min(p)>90||(!v.signals.length&&!v.shift))return p;
+    if(!i.fixtures.length||min(p)>90||(!v.signals.length&&!v.shift&&v.starts.length<3))return p;
     return {...p,expectedPointsNext:v.next,expectedPoints:rnd(p.expectedPoints+v.next-xp(p)),expectedMinutesNext:v.minutes,pStart:v.start};
   });
   const byId=new Map(pool.map(p=>[id(p),p]));
@@ -250,6 +250,8 @@ export default async function decideWeekly(i:Input){
       {players.filter(p=>ownIds.has(p.id)||plan.squad.some(x=>id(x)===p.id)).map(p=><div key={p.id} className="py-2 border-b border-border"><b>{p.nome}</b> · {Math.min(99,Math.round(100*(p.titularidade?.start??0)))}% a titular · {p.titularidade?.minutes} min
         {p.titularidade?.signals.map(s=><a key={s.url} className="block underline" href={s.url}>{s.source} · {s.xi?"prevê titular":"fora do onze previsto"}</a>)}
         {!p.titularidade?.signals.length&&<p>Sem onze externo validado</p>}
+        {!!p.titularidade?.starts.length&&<p>Últimas jornadas · {p.titularidade.starts.map(x=>x===1?"titular":x===0?"não titular":"?").join(" / ")}</p>}
+        {p.titularidade?.conflict&&<p className="font-semibold">Previsões contraditórias · peso reduzido</p>}
         {p.aviso&&<p>FPL · {p.aviso}</p>}</div>)}
       {match&&<p>Se o rival na posição {opponent?.rank} repetir o onze, tens {match.comuns} jogadores em comum. Diferencial estimado sem capitães · {match.ganhoSemCap} pts. Riscos · {match.riscos.join(", ")||"sem diferenças"}.</p>}
       <p>Amostra top 1000 · {top.managers} equipas, {similar.managers} com pelo menos sete jogadores em comum.</p>
