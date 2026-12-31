@@ -1,9 +1,11 @@
+import {dry} from "@/lib/replay";
 import {source,chunk,prefix} from "@/lib/replayData";
 import {getRedis} from "@/lib/kv";
 export const maxDuration=120;
 export const dynamic="force-dynamic";
 export async function GET(req:Request){
  try{
+ const g=Number(new URL(req.url).searchParams.get("g"));if(Number.isInteger(g)&&g>0&&g<=18)return Response.json(await dry(g));
  const i=Number(new URL(req.url).searchParams.get("i")??-1);
  const {b,weeks,h}=await source();
  if(!b.events[0].deadline_time.startsWith("2026"))return Response.json({season:false});

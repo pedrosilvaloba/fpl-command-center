@@ -580,7 +580,7 @@ interface SolveOptions {
   incumbentBonus?: Map<number, number>;
 }
 
-function solveSquad(opts: SolveOptions): ScoredPlayer[] | null {
+export function solveSquad(opts: SolveOptions): ScoredPlayer[] | null {
   const { pool, ownedIds, costM, budgetM, maxTransfers, freeTransfers, allowHits, beta, retention } =
     opts;
   const clubIds = Array.from(new Set(pool.map((p) => p.team.id)));

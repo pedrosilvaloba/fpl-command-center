@@ -1,0 +1,124 @@
+import {source,chunk,memo,prefix,type H} from "./replayData";
+import {getRedis} from "./kv";
+import {reconstructBootstrapAsOf,reconstructFixturesAsOf} from "./backtest";
+import {buildScoredPlayers,isValidSquad,orderBench,pickBestXI,pickCaptain,type ScoredPlayer as P} from "./recommend";
+import {planTransfers,solveSquad} from "./transferplan";
+import {EMPTY_SQUAD_STATE} from "./squadstate";
+import {loadLastSeasonTable} from "./jobs";
+import {simulateLineup,type SimulatedPlayer} from "./lineupsettlement";
+import type {ForwardSnapshot} from "./forwardbenchmark";
+const chips=["wildcard","freehit","3xc","bboost"];
+type State={paid:Record<number,number>;bank:number;free:number;used:string[]};
+const initial:State={paid:{},bank:1000,free:1,used:[]};
+const id=(p:P)=>p.element.id;
+const sum=(a:number[])=>a.reduce((s,n)=>s+n,0);
+const round=(n:number)=>Math.round(n*10)/10;
+const xp=(p:P)=>p.expectedPointsNext;
+const price=(p:P)=>p.element.now_cost;
+function sale(s:State,p:P){const v=price(p);return v-Math.ceil(Math.max(0,v-(s.paid[id(p)]??v))/2)}
+async function context(g:number){
+ const {b,f,weeks,h}=await source(),{p,live}=weeks[g-1];
+ const table=await loadLastSeasonTable();
+ const data=new Map((await Promise.all(Array.from({length:Math.ceil(b.elements.length/60)},(_,i)=>chunk(i)))).flat());
+ const archive=await getRedis()!.get<ForwardSnapshot>("fpl:forward:snapshot:"+g);
+ const frozen=new Map(archive&&Date.parse(archive.capturedAt)<Date.parse(b.events[g-1].deadline_time)?archive.players.map(x=>[x.id,x]):[]);
+ const fx=reconstructFixturesAsOf(f.filter(x=>x.event!==null),g);
+ const hist=new Map<number,H[]>(),values=new Map<number,H>();
+ for(const [k,a] of data){
+  const r=a.find(x=>x.round===g);
+  if(!r?.value)continue;
+  values.set(k,r);
+  hist.set(k,a.filter(x=>Number(x.round)<g&&Date.parse(f.find(z=>z.id===x.fixture)?.kickoff_time??"")+7200000<Date.parse(b.events[g-1].deadline_time)));
+ }
+ const boot=reconstructBootstrapAsOf(b,hist,g,[...values.keys()]);
+ for(const e of boot.elements){
+  const r=values.get(e.id)!,match=fx.find(x=>x.id===r.fixture);
+  if(match)e.team=r.was_home?match.team_h:match.team_a;
+  e.now_cost=r.value!;
+  const prev=hist.get(e.id)!;
+  const prior=table.get(e.id);
+  const opening=Math.max(0.5,(e.now_cost/10-[0,4,4,4.5,4.5][e.element_type])*0.53+1.6+(prior?Math.min(1.7,prior.minutes/1800):0));
+  const baseline=g===1?opening:Number(e.points_per_game);
+  Object.assign(e,{penalties_order:null,corners_and_indirect_freekicks_order:null,direct_freekicks_order:null,
+   expected_goals:String(sum(prev.map(x=>Number(x.expected_goals??0)))),expected_assists:String(sum(prev.map(x=>Number(x.expected_assists??0)))),
+   influence:"0",creativity:"0",threat:"0",ict_index:"0",expected_goal_involvements:undefined,expected_goal_involvements_per_90:undefined,
+   transfers_in_event:0,transfers_out_event:0,cost_change_event:0,cost_change_start:0,ep_next:String(frozen.get(e.id)?.fpl??baseline)});
+ }
+ const pool=buildScoredPlayers(boot,fx,g,5,null,[],undefined,table);
+ const by=new Map(pool.map(x=>[id(x),x]));
+ const real=p.picks.map(x=>by.get(x.element)!).sort((a,b)=>id(a)-id(b));
+ const players=new Map<number,SimulatedPlayer>();
+ for(const [k,m,pts] of live)if(by.has(k))players.set(k,{id:k,minutes:m,points:pts,position:by.get(k)!.element.element_type as SimulatedPlayer["position"]});
+ const actual=h.current.find(x=>x.event===g)!;
+ const cost=actual.event_transfers_cost;
+ const check=sum(p.picks.map(x=>x.multiplier*players.get(x.element)!.points))-cost;
+ const official=actual.points-cost;
+ if(b.events[g-1].finished&&check!==official)throw Error("reconcile J"+g);
+ return {pool,by,real,players,official,check,cost,chip:p.active_chip??"",prior:table.size,arch:frozen.size};
+}
+type C=Awaited<ReturnType<typeof context>>;
+function lineup(a:P[],style=0){
+ const adjusted=a.map(p=>({...p,expectedPointsNext:style?0.65*xp(p)+0.35*Number(p.element.form)+0.6*p.pPlay:xp(p)}));
+ const xi=pickBestXI(adjusted),bench=orderBench(adjusted.filter(x=>!xi.includes(x)));
+ const {captain,viceCaptain}=pickCaptain(xi);
+ return {xi:xi.map(id),bench:bench.map(id),captain:id(captain!),vice:id(viceCaptain!)};
+}
+function option(c:C,s:State,g:number,a:P[],chip="",style=0,fix=false){
+ const ids=a.map(id),sell=Object.keys(s.paid).map(Number).filter(x=>!ids.includes(x)),buy=a.filter(x=>!s.paid[id(x)]);
+ const bank=s.bank+sum(sell.map(x=>sale(s,c.by.get(x)!)))-sum(buy.map(price));
+ const unlimited=g===1||chip==="wildcard"||chip==="freehit";
+ const hit=fix?c.cost:unlimited?0:4*Math.max(0,buy.length-s.free);
+ if(!isValidSquad(a,1000)||new Set(ids).size!==15||(!fix&&(bank<0||s.used.includes(chip))))throw Error("illegal "+g+" "+chip+" "+bank);
+ const line=lineup(a,style);
+ const state:State={bank,paid:Object.fromEntries(a.map(p=>[id(p),s.paid[id(p)]??price(p)])),free:unlimited?s.free:Math.min(5,Math.max(0,s.free-buy.length)+1),used:chip?[...s.used,chip]:s.used};
+ if(chip==="freehit")Object.assign(state,{bank:s.bank,paid:s.paid});
+ return {line,state,chip,hit,buy:buy.map(id),sell};
+}
+type O=ReturnType<typeof option>;
+function menu(c:C,s:State,g:number){
+ const opts:O[]=[];
+ function add(a:P[],chip="",style=0){
+  if(!a?.length)return;
+  const o=option(c,s,g,a,chip,style);
+  if(!opts.some(x=>x.chip===chip&&JSON.stringify(x.line)===JSON.stringify(o.line)))opts.push(o);
+ }
+ if(g===1){
+  for(const w of [0,0.6,1]){
+   const pool=c.pool.map(p=>({...p,expectedPoints:(1-w)*p.expectedPoints+w*5*xp(p)}));
+   const a=solveSquad({pool,ownedIds:new Set(),costM:new Map(pool.map(p=>[id(p),p.priceM])),budgetM:100,maxTransfers:15,freeTransfers:15,allowHits:false,beta:0,retention:0});
+   if(a)add(a.map(p=>c.by.get(id(p))!));
+  }
+ }else{
+ const owned=Object.keys(s.paid).map(k=>c.by.get(+k)!);
+ const squadValueM=sum(owned.map(x=>sale(s,x)))/10;
+ const state={...EMPTY_SQUAD_STATE,available:true,reason:null,fromEvent:g-1,squadValueM,bankM:s.bank/10,totalBudgetM:squadValueM+s.bank/10,freeTransfers:s.free,
+ chips:chips.map(name=>({name,label:name,usedAtEvents:[],remaining:+!s.used.includes(name)})),
+ owned:owned.map(p=>({elementId:id(p),priceM:p.priceM,sellingPriceM:sale(s,p)/10,wasStarter:false,wasCaptain:false,wasViceCaptain:false}))};
+ const advice=planTransfers(c.pool,state,{currentEvent:g,compareFreeSizes:true});
+ const normal=advice.recommended?.squad??owned;
+ const available=advice.scenarios.filter(x=>x.available&&x.plan?.feasible&&!s.used.includes(x.chip));
+ const best=available.filter(x=>x.advised).sort((a,b)=>(b.gainWindow??b.gainNext)-(a.gainWindow??a.gainNext))[0];
+ if(best)add(best.plan!.squad,best.chip);
+ add(normal);add(owned);
+ for(const x of [...advice.plans,...advice.smallerPlans??[]])if(x.feasible&&!x.unguarded&&x.key!=="wildcard"&&x.hitCost<=4)add(x.squad);
+ for(const x of available) add(x.plan!.squad,x.chip);
+ }
+ if(!opts.length)throw Error("no plans");
+ if(g===1)for(const chip of ["3xc","bboost"])add([...opts[0].line.xi,...opts[0].line.bench].map(k=>c.by.get(k)!),chip);
+ return opts;
+}
+function score(c:C,o:O){
+ const result=simulateLineup({...o.line,players:c.players,chip:o.chip,hitCost:o.hit});
+ if(!result.reliable)throw Error(result.reason);
+ const name=(k:number)=>c.by.get(k)!.element.web_name;
+ return {pts:result.points,chip:o.chip,hit:o.hit,cap:name(o.line.captain),vice:name(o.line.vice),xi:o.line.xi.map(name),bench:o.line.bench.map(name),sell:o.sell.map(name),buy:o.buy.map(name),bank:o.state.bank,free:o.state.free};
+}
+const fixed=(c:C)=>option(c,initial,1,c.real,c.chip,0,true);
+export async function dry(g:number):Promise<{s:State;model:ReturnType<typeof score>;fixed:ReturnType<typeof score>;real:number;official:number;count:number;arch:number;prior:number}>{
+ return memo("math"+g,async()=>{
+ const s=g===1?initial:(await dry(g-1)).s;
+ const c=await context(g);
+ const choices=menu(c,s,g);
+ return {s:choices[0].state,model:score(c,choices[0]),fixed:score(c,fixed(c)),real:c.check,official:c.official,count:choices.length,arch:c.arch,prior:c.prior};
+ });
+}
