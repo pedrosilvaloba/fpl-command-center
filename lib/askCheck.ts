@@ -23,7 +23,7 @@ export async function checkConversation(){
    const call=askProvider(s);
    const target=player.element.id;
    const {answer}=await consult(s,{question:"Quero meter "+player.element.web_name+", o que achas?",
-     thread:nonce(),selected:[target],allowHit:false},[],async(...args)=>{phases++;return call(...args);});
+     thread:nonce(),selected:[target],allowHit:false},[],async(...args)=>{phases++;return call(...args);},false);
    const valid=readySource(s,Date.now())&&answer.reviewed&&phases===3&&
      answer.players.some(p=>p.name===player.element.web_name)&&answer.plans.some(p=>p.hit===0&&
        [...p.xi,...p.bench].includes(player.element.web_name))&&answer.plans.every(p=>p.hit===0&&p.bank>=0);

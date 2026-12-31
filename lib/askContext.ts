@@ -14,7 +14,9 @@ export type Turn={question:string;focus:number[];buy:number[];sell:number[];keep
 const name=(p:ScoredPlayer)=>p.element.web_name;
 const chipLabel:Record<string,string>={freehit:"Free Hit",bboost:"Bench Boost",wildcard:"Wildcard","3xc":"Triplo capitão"};
 const describe=(p:TransferPlan)=>p.moves.map(m=>name(m.out)+" → "+name(m.in));
-const short=(p:TransferPlan)=>({onze:p.xi.map(id),banco:p.bench.map(id),capitao:p.captain?.element.id,vice:p.viceCaptain?.element.id});
+// XI order varies between the weekly optimiser and the interactive solver.
+// Bench priority, armband and chip are decisions and must remain distinct.
+const short=(p:TransferPlan)=>({onze:p.xi.map(id).sort((a,b)=>a-b),banco:p.bench.map(id),capitao:p.captain?.element.id,vice:p.viceCaptain?.element.id});
 const pos=["","GR","DEF","MED","AVA"];
 function safeUrl(s:string){try{const u=new URL(s);return u.protocol==="https:"&&!u.username&&!u.password;}catch{return false;}}
 function planCard(p:TransferPlan,s:AskSnapshot,label:string,chip:string|null):AskScenario{
@@ -48,11 +50,12 @@ export function analyse(s:AskSnapshot,intent:Intent,allowHit:boolean){
  const choices:{p:TransferPlan;card:AskScenario}[]=[];
  const notes:string[]=[];
  const add=(p:TransferPlan,label:string,chip:string|null=null)=>{
-   if(!lineOf(p,chip)||p.hitCost>(allowHit?4:0)||p.bankAfterM<0)return;
+  if(!lineOf(p,chip)||p.hitCost>(allowHit?4:0)||p.bankAfterM<0)return;
+  if(intent.keep.some(k=>own.has(k)&&!p.squad.some(x=>id(x)===k)))return;
    if(p.moves.some(m=>!own.has(id(m.out))||own.has(id(m.in))))return;
    const old=choices.find(v=>v.card.chip===(chip?chipLabel[chip]??chip:null)&&
       JSON.stringify(short(v.p))===JSON.stringify(short(p)));
-   if(old){if(old.card.label!==label)old.card.label+=" · "+label;return;}
+   if(old)return;
    choices.push({p,card:planCard(p,s,label,chip)});
  };
  add(s.hold,"Manter");

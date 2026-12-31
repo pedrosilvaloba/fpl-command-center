@@ -3,6 +3,7 @@ import {directory,type AskSnapshot} from "./askSnapshot";
 import {findPlayers,suggestPlayers,type AskPlayer} from "./askPlayers";
 import type {AskAnswer} from "./askTypes";
 import {instruction} from "./football";
+import {Temporary} from "./askProvider";
 
 type Input={question:string;selected:number[];allowHit:boolean;thread:string};
 export type Provider=(phase:"intent"|"analyst"|"review",system:string,context:object,schema:object)=>Promise<unknown>;
@@ -17,6 +18,7 @@ const guidelines=guard+" "+instruction+" "+`Os únicos planos executáveis são 
 delta é diferença líquida da jornada, five da janela até cinco jornadas com onze fixo, worst o cenário adverso. Estes três já descontam hits e excluem capitão e chips. Não os somes. deltaComCapSemChip inclui a braçadeira. Nulo significa não disponível. Não prolongues mudanças de onze por cinco semanas. nextFT é o saldo de livres na jornada seguinte. Informações sobre rivais referem-se à última jornada publicada, nunca assumas que se repetirão. As compras dos outros não são prova de mérito. Cruza xG90/xA90, função, penáltis, calendário, minutos recentes, probabilidades de titularidade e imprensa independente. Distingue citações de treinadores de projeções e rumores, confirma datas e reconhece conflitos ou cobertura ausente. Usa apenas os dados fornecidos. minutosHipoteticos testa cada jogador isolado a 30, 60 ou 90 minutos com o onze refeito e escala aproximada de pontos, sem capitão. Se a decisão se inverter, diz em que cenário. Distingue sempre este teste de uma previsão. As probabilidades estão entre 0 e 1, salvo campos Pct. Se houver limitações ou o alvo for inviável, explica-as sem fingir que o plano alternativo o inclui.
 Em pick devolve o índice de um plano elegível, ou -1 para uma análise sem decisão de plantel. Só considera trocar por um jogador pedido se ele entrar efetivamente no plano. Em headline dá o veredicto em até 85 caracteres. Em text explica o motivo e a comparação mais útil em até 440. Em counter apresenta a objeção mais forte em até 230. Em watch indica o sinal concreto que mudaria a decisão antes do prazo em até 230. Em follow propõe uma pergunta curta na primeira pessoa que o gestor possa tocar para aprofundar. Em refs usa apenas números das fontes fornecidas diretamente relevantes. Nada de HTML, links, markdown, códigos, introduções ou saudações.`;
 const review=guidelines+" "+`És o segundo analista. Verifica a proposta do primeiro contra os dados originais, de forma crítica. Procura jogadores inexistentes, orçamentos incorretos, confusão com Free Hit, capitão ou chips, notícias inventadas, titulares sem evidência ou um ganho que desaparece com rotação. Corrige o necessário. A decisão final é tua. Se o gestor tiver uma alternativa superior à da app, diz porquê. Não menciones este processo.`;
+const consistent=" Usa nomes dos jogadores, nunca números de planos. Escolhe uma única ação agora. Se aconselhares esperar ou manter o plantel, usa o índice de Manter. Se apenas explicares uma hipótese sem recomendar uma ação, usa -1. O cartão escolhido, o título e a conclusão têm de dizer o mesmo. Se o reforço exigir mais trocas, separa o valor do conjunto do mérito individual e compara com a opção que poupa uma livre. Em refs usa exclusivamente os valores de fontesPermitidas. Quando estiver vazia, devolve [].";
 
 function clean(x:unknown,max:number,empty=false):x is string{
  return typeof x==="string"&&(empty||!!x.trim())&&x.length<=max&&!/https?:|www\.|<[^>]+>|sk-proj-|\u0000/i.test(x);
@@ -41,7 +43,27 @@ export function parseAdvice(raw:unknown,allowed:number[],sources:number):Advice|
 }
 const base=(s:AskSnapshot,i:Input):AskAnswer=>({thread:i.thread,at:s.at,headline:"",text:"",counter:"",watch:"",follow:"",
   pick:-1,plans:[],players:[],sources:[],options:[],reviewed:false});
-export async function consult(s:AskSnapshot,i:Input,previous:Turn[],call:Provider):Promise<{answer:AskAnswer;turn?:Turn}>{
+function agrees(a:Advice,plans:AskAnswer["plans"]){
+ const picked=plans[a.pick];
+ if(!picked?.moves.length)return true;
+ const waits=/(?:^|[.!?]\s+)(?:eu |por agora,? )?(?:(?:recomendo|aconselho|prefiro|é melhor) (?:esperar|adiar|guardar as (?:três|3) livres|manter (?:o plantel|a equipa))|esperaria|aguardaria|espera\b|não faças (?:a troca|transferências)|não avançaria|não compraria)/iu;
+ return !waits.test(a.headline.trim())&&!waits.test(a.text.trim());
+}
+export async function consult(s:AskSnapshot,i:Input,previous:Turn[],call:Provider,recover=true):Promise<{answer:AskAnswer;turn?:Turn}>{
+ // Never replay the whole conversation. One shared recovery call per question,
+ // restricted to malformed replies, mismatched advice or transient service errors.
+ let canRetry=recover;
+ async function request<T>(phase:Parameters<Provider>[0],system:string,context:object,format:object,validate:(v:unknown)=>T|null):Promise<T|null>{
+   for(;;){
+     try{
+       const parsed=validate(await call(phase,system,context,format));
+       if(parsed||!canRetry)return parsed;
+     }catch(e){if(!canRetry||!(e instanceof Temporary))throw e;}
+     canRetry=false;
+     console.warn("fpl-chat-retry",phase);
+     system+=" A tentativa anterior não foi validada. Responde de forma mais curta e verifica se o plano corresponde ao veredicto. Não inventes referências.";
+   }
+ }
  const players=directory(s);
  const {ids:mentioned,ambiguous}=findPlayers(i.question,players,i.selected);
  const clarify=(text:string,options:AskPlayer[]=[])=>({
@@ -57,7 +79,7 @@ export async function consult(s:AskSnapshot,i:Input,previous:Turn[],call:Provide
  const context={pergunta:i.question,selecionados:i.selected,identificados:mentioned,conversa:memory,
    trocasSugeridasDaApp:s.plan.moves.map(m=>[m.out.element.id,m.in.element.id]),
    referencias:refs,plantel:players.filter(p=>p.owned).map(p=>p.name)};
- const intent=parseIntent(await call("intent",interpret,context,intentSchema),active);
+ const intent=await request("intent",interpret,context,intentSchema,x=>parseIntent(x,active));
  if(!intent||intent.mode==="esclarecer"){
    const options=mentioned.length||recent.length?[]:i.question.split(/[\s,!?]+/).reverse().filter(t=>t.length>=4).map(t=>suggestPlayers(t,players)).find(a=>a.length>0);
    return clarify(intent?.clarify||"Indica o jogador e o que gostavas de testar.",options??[]);
@@ -79,10 +101,18 @@ export async function consult(s:AskSnapshot,i:Input,previous:Turn[],call:Provide
  const {facts,legal,plans,sources,cards,notes,focus}=analyse(s,intent,i.allowHit);
  const allowed=[-1,...legal];
  const format=schema({headline:str,text:str,counter:str,watch:str,follow:str,pick:{type:"integer",enum:allowed},refs:numbers});
- const data={...context,pedido:intent,factos:facts};
- const first=parseAdvice(await call("analyst",guidelines,data,format),allowed,sources.length);
+ const data={...context,pedido:intent,factos:facts,fontesPermitidas:sources.map((_,j)=>j+1)};
+ const validate=(v:unknown)=>{
+    const parsed=parseAdvice(v,allowed,sources.length);
+    if(!parsed||!agrees(parsed,plans))return null;
+    for(const field of ["headline","text","counter","watch","follow"] as const){
+      parsed[field]=parsed[field].replace(/\b(?:plano|opção|cenário)\s*#?(\d+)\b/giu,(_,n)=>plans[Number(n)]?.label??"cenário em análise");
+    }
+    return parsed;
+ };
+ const first=await request("analyst",guidelines+consistent,data,format,validate);
  if(!first)throw Error("resposta inválida");
- const checked=await call("review",review,{...data,parecer:first},format).then(x=>parseAdvice(x,allowed,sources.length)).catch(()=>null);
+ const checked=await request("review",review+consistent,{...data,parecer:first},format,validate).catch(()=>null);
  const decision=checked??first;
  const {refs:citations,...body}=decision;
  const answer:AskAnswer={...base(s,i),...body,plans,players:cards,reviewed:!!checked,

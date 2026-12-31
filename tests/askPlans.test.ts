@@ -19,6 +19,8 @@ const request = {buy:[16],sell:[3],keep:[8],allowHit:false};
 const id = (p:ScoredPlayer) => p.element.id;
 const first = askPlans(pool,state,19,request);
 assert.deepEqual(first.plans.map(p=>p.transfers),[1,2]);
+assert.deepEqual(askPlans(pool,{...state,freeTransfers:3},19,request).plans.map(p=>p.transfers),[1,2,3]);
+assert.deepEqual(askPlans(pool,state,19,{...request,allowHit:true}).plans.map(p=>p.hitCost),[0,0,4]);
 const hold = makePlan("manter","Manter",original,original,state,new Map(),0,new Set(),new Set());
 for (const p of first.plans) {
   assert.ok(legal(p,hold,2));

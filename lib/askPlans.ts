@@ -118,7 +118,8 @@ export function askPlans(pool:ScoredPlayer[], state:SquadState, event:number, re
       " M, usando os preços de venda. Escolhe uma entrada mais barata ou liberta verba noutra posição."};
   }
 
-  // At most three solves: shortest, best with free transfers, optional single hit.
+  // Compare each attainable count, including intermediate ways to fund the
+  // target and bank a free transfer. A hit is an explicit opt-in.
   const shortlist = new Set([...retained,...required,...affordable.flatMap(x => x.squad)]);
   for (const t of [1,2,3,4]) {
     const ps = market.filter(p => pos(p)===t);
@@ -164,9 +165,7 @@ export function askPlans(pool:ScoredPlayer[], state:SquadState, event:number, re
     }
   }
   const first = affordable[0].n;
-  search(first,true);
-  if (first < free) search(free,false);
-  if (allowHit===true && first<=free && affordable.some(p => p.n===free+1)) search(free+1,false);
+  for (const {n} of affordable) search(n,true);
   if (!plans.length) return fail("Não consegui validar um onze, o orçamento e a capitania para esta combinação.");
   const direct = possible[0];
   const extra = first>direct.n ? "A opção mais curta exige "+first+" trocas para caber no orçamento. " : "";

@@ -7,6 +7,7 @@ import {DEFAULT_TEAM_ID} from "../lib/constants";
 import type {ScoredPlayer} from "../lib/recommend";
 import {EMPTY_SQUAD_STATE} from "../lib/squadstate";
 import {makePlan} from "../lib/transferplan";
+import {Busy,Temporary} from "../lib/askProvider";
 
 const names=["Rui","Miguel","Timber","Afonso","Nuno","Silva","Andrade","Rogers","Neto","José","Fernando","Rodrigo","Erling","Pedro","Ronaldo","Mateus","Ødegaard","Isak","Silva"];
 const pool=[1,1,2,2,2,2,2,3,3,3,3,3,4,4,4,2,3,4,4].map((element_type,j)=>({
@@ -55,6 +56,34 @@ const run=async()=>{
  assert.ok(start.answer.plans[1].moves.some(m=>m.endsWith("Ødegaard")));
  assert.ok(start.answer.plans[1].xi.length===11&&start.answer.plans[1].bench.length===4);
  assert.equal(start.answer.plans[1].hit,0);
+ const recovered:string[]=[];
+ const reliable=await consult(source,req,[],async phase=>{
+    recovered.push(phase);
+    if(phase==="intent")return intent;
+    if(recovered.length===2)throw new Temporary("rede");
+    return {...verdict,headline:"Plano 1"};
+ });
+ assert.equal(reliable.answer.reviewed,true);
+ assert.equal(reliable.answer.headline,reliable.answer.plans[1].label);
+ assert.deepEqual(recovered,["intent","analyst","analyst","review"]);
+ const attempts:string[]=[];
+ const conflicting=await consult(source,req,[],async phase=>{
+   attempts.push(phase);
+   if(phase==="intent")return intent;
+   if(phase==="analyst")return verdict;
+   return {...verdict,headline:"Sim, mas com três trocas.",text:"Bom jogador. Eu esperaria, salvo vontade de fazer mais trocas."};
+ });
+ assert.deepEqual(attempts,["intent","analyst","review","review"]);
+ assert.equal(conflicting.answer.reviewed,false);
+ assert.equal(conflicting.answer.text,verdict.text);
+ let calls=0;
+ await assert.rejects(consult(source,req,[],async()=>{calls++;throw new Busy()}),Busy);
+ assert.equal(calls,1);
+ calls=0;
+ await assert.rejects(consult(source,req,[],async phase=>{
+   calls++;return phase==="intent"?intent:{...verdict,refs:[99]};
+ },false),/inválida/);
+ assert.equal(calls,2);
  const second=await consult(source,{...req,question:"E se sair o Rogers?"},[start.turn!],async phase=>{
    if(phase==="intent")return {...intent,focus:[8,17],sell:[8]};
    if(phase==="review")throw Error("interrupção");
@@ -83,6 +112,15 @@ const run=async()=>{
  assert.ok(noFH.plans.every(p=>!p.moves.length));
  const held=analyse(source,{...intent,keep:[8]},false);
  assert.ok(held.plans.slice(1).every(p=>![...p.moves].some(m=>m.startsWith("Rogers"))));
+ const sameXI={...hold,xi:[...hold.xi].reverse()};
+ const reordered=analyse({...source,plan:sameXI},intent,false);
+ assert.equal(reordered.plans.filter(p=>p.moves.length===0).length,1);
+ const sold=analyse(source,{...intent,sell:[8]},false);
+ const soldPlan=sold.facts.opcoes.find(o=>o.moves.some(m=>m.startsWith("Rogers")))!;
+ assert.ok(soldPlan);
+ const weekly=makePlan("gratuitas","Semanal",pool.filter(p=>[...soldPlan.onze,...soldPlan.banco].includes(p.element.id)),members,state,new Map(),0,new Set(),new Set());
+ const protectedTeam=analyse({...source,plan:weekly},{...intent,keep:[8]},false);
+ assert.ok(protectedTeam.plans.every(p=>!p.moves.some(m=>m.startsWith("Rogers"))));
  const compare=analyse(source,{...intent,mode:"comparar",buy:[16,17],focus:[16,17]},false);
  assert.ok(compare.plans.some(p=>p.moves.length===1&&p.moves[0].endsWith("Mateus")));
  assert.ok(compare.plans.some(p=>p.moves.length===1&&p.moves[0].endsWith("Ødegaard")));
