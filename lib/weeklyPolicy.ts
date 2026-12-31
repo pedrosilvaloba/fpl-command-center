@@ -22,10 +22,10 @@ export function timeSlot(now:number, deadline:number){
   const minutes=hours<=2?20:hours<=12?60:360;
   return minutes+"-"+Math.floor(now/(minutes*60000));
 }
-export function validBrief(value:unknown, sources:number, canHold:boolean){
+export function validBrief(value:unknown, sources:number, allowed:string[]){
   if(!value||typeof value!=="object")return null;
   const b=value as Record<string,unknown>;
-  if(b.choice!=="plano" && !(canHold && b.choice==="manter"))return null;
+  if(typeof b.choice!=="string"||!allowed.includes(b.choice))return null;
   for(const key of ["reason","armband","risk","check"]){
     const t=b[key];
     if(typeof t!=="string"||!t.trim()||t.length>520||/https?:|www\./i.test(t))return null;

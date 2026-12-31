@@ -292,6 +292,15 @@ export function noiseFloor(confidence: number, gamesOfEvidence = 0, moves = 1): 
   return Math.round(floor * 100) / 100;
 }
 
+// noiseFloor is already in five-week points. For free moves taper the
+// existing early-season buffer from week 4 to week 9. Preserve the stricter
+// policy on irreversible hits and Wildcards pending separate evaluation.
+export function decisionMargin(key:PlanKey, confidence:number, played:number, moves:number){
+  const base=noiseFloor(confidence,played,moves);
+  const buffer=key==="gratuitas"?Math.max(0,Math.min(1,(8-played)/5)):1;
+  return Math.round((base+buffer*(objectiveToWindowPoints(base)-base))*100)/100;
+}
+
 /**
  * What a banked free transfer is worth as an option on next week's
  * information — injuries, team news, price moves, a fixture swing.
@@ -503,6 +512,7 @@ export interface TransferAdvice {
   reason: string | null;
   hold: TransferPlan | null;
   plans: TransferPlan[];
+  smallerPlans?: TransferPlan[];
   recommended: TransferPlan | null;
   wildcard: WildcardSignal | null;
   /** "E se eu jogasse o chip X esta semana?" — sempre calculado, mesmo
@@ -837,6 +847,7 @@ export function planTransfers(
   state: SquadState,
   opts: {
     beta?: number;
+    compareFreeSizes?: boolean;
     /** Element ids flagged as likely to rise / fall in price today. */
     likelyRisers?: number[];
     likelyFallers?: number[];
@@ -991,6 +1002,7 @@ export function planTransfers(
     "Guardar a transferência é uma jogada legítima e subvalorizada: acumula até 5 e dá-te liberdade quando uma lesão ou uma oportunidade real aparecer. Só perde se alguma das opções abaixo render mais do que ela.";
 
   const plans: TransferPlan[] = [hold];
+  const smallerPlans:TransferPlan[]=[];
 
   // --- 2. free transfers only ------------------------------------------
   if (state.freeTransfers > 0) {
@@ -1008,6 +1020,19 @@ export function planTransfers(
       makePlan("gratuitas", label, s, ownedSquad, state, costM, beta, risers, fallers, 0);
 
     let plan = squad ? mkFree(squad) : null;
+    if(opts.compareFreeSizes){
+      for(const limit of [1,2]){
+        if(limit>=state.freeTransfers)continue;
+        const candidate=solveSquad({...base,retention:0,maxTransfers:limit,freeTransfers:state.freeTransfers,allowHits:false});
+        if(!candidate)continue;
+        const option=mkFree(candidate);
+        if(option.transfers!==limit)continue;
+        option.label=limit===1?"Uma transferência livre":"Duas transferências livres";
+        option.unguarded=true;
+        option.rationale="Alternativa com menos trocas. O ganho já desconta o valor de guardar transferências.";
+        smallerPlans.push(option);
+      }
+    }
 
     // SHOWING THE MOVE THAT WAS REFUSED, NOT JUST REFUSING IT.
     //
@@ -1019,8 +1044,7 @@ export function planTransfers(
     // trouble in the first place.
     //
     // So when the guarded solve finds nothing, solve again with the guard
-    // off. The result is never recommendable — `requiredEdge` below sees to
-    // that — but it is visible, with its own reasoning attached.
+    // off. The plan-level uncertainty and individual loss checks still apply.
     if (!plan || plan.transfers === 0) {
       const unguarded = solveSquad({
         ...base,
@@ -1032,7 +1056,7 @@ export function planTransfers(
       const shown = unguarded ? mkFree(unguarded) : null;
       if (shown) shown.unguarded = true;
       if (shown && shown.transfers > 0) {
-        shown.rationale = `Esta é a melhor troca que o modelo encontra se ignorar a margem de erro. Não é recomendada: a diferença entre estes dois jogadores é menor do que o erro com que o modelo os estima nesta altura da época, por isso agir sobre ela é perseguir ruído, não vantagem.`;
+        shown.rationale = "Alternativa calculada sem o bónus de retenção individual. A margem de segurança aplica-se ao conjunto das trocas.";
         plans.push(shown);
         plan = null;
       }
@@ -1040,7 +1064,7 @@ export function planTransfers(
 
     if (plan && plan.transfers > 0) {
       plan.rationale =
-        "O melhor que consegues fazer sem pagar pontos. Como não há hit, qualquer ganho positivo já compensa — a única coisa que perdes é a flexibilidade de guardar a transferência.";
+        "Sem penalização de pontos. O ganho já considera o valor de guardar transferências.";
       plans.push(plan);
     }
   }
@@ -1198,7 +1222,7 @@ export function planTransfers(
   }
 
   // --- ranking ----------------------------------------------------------
-  for (const p of plans) {
+  for (const p of [...plans,...smallerPlans]) {
     // CONVERTIDO PARA PONTOS-JANELA ANTES DE SER MOSTRADO OU COMPARADO.
     //
     // `netValue` é o objetivo do solver, não pontos. Era mostrado ao gestor
@@ -1232,21 +1256,9 @@ export function planTransfers(
     p.netGainVsHold = Math.round(bounded * 10) / 10;
     p.gainCapped = capped && bounded < raw - 1e-9;
   }
-  for (const p of plans) {
+  for (const p of [...plans,...smallerPlans]) {
     p.confidence = Math.round(planConfidence(p) * 1000) / 1000;
-    // v1.62 — TESTADO E REJEITADO: tirar este piso aos planos que já
-    // passaram a margem de retenção. Parecia contar a mesma incerteza duas
-    // vezes, mas com ruído puro de 0,8 pts/jornada o planeador passava a
-    // recomendar trocas que valem zero (teste testPureNoiseProducesNoTransfers).
-    // A retenção sozinha não chega contra o efeito de seleção; fica o piso.
-    // Maintain the previously regression-tested conservative effective
-    // decision boundary while expressing it in five-GW point units.
-    // The additional calibration safety multiplier must remain until a
-    // prospective benchmark can prove a lower threshold is safe.
-    p.requiredEdge = p.key === "manter" ? 0 :
-      Math.round(objectiveToWindowPoints(
-        noiseFloor(p.confidence, gamesOfEvidence, p.moves.length)
-      ) * 100) / 100;
+    p.requiredEdge = p.key==="manter" ? 0 : decisionMargin(p.key,p.confidence,gamesOfEvidence,p.moves.length);
   }
 
   // THE NOISE FLOOR, APPLIED.
@@ -1258,12 +1270,12 @@ export function planTransfers(
   const ranked = [...plans].sort((a, b) => b.netValue - a.netValue);
   const clears = (p: TransferPlan) =>
     p.key === "manter" ||
-    (objectiveToWindowPoints(p.netValue - hold.netValue) >= p.requiredEdge &&
+    ((p.key==="gratuitas"?p.netGainVsHold:objectiveToWindowPoints(p.netValue - hold.netValue)) >= p.requiredEdge &&
       costlyMoves(p).length === 0);
   const recommended = ranked.find(clears) ?? hold;
   for (const p of plans) {
     if (p.key === "manter") continue;
-    const edge = Math.round(objectiveToWindowPoints(p.netValue - hold.netValue) * 10) / 10;
+    const edge = p.netGainVsHold;
     const costly = costlyMoves(p);
     if (costly.length > 0) {
       p.rationale =
@@ -1298,7 +1310,7 @@ export function planTransfers(
       ? (heldForNoise
           ? `Esta jornada: não faças nenhuma transferência. A melhor troca disponível (${bestRefused!.moves
               .map((m) => `${m.out.element.web_name} → ${m.in.element.web_name}`)
-              .join("; ")}) só ganha ${(bestRefused!.netValue - hold.netValue).toFixed(1)} pts em 5 jornadas, e com ${Math.round(bestRefused!.confidence * 100)}% de confiança isso está dentro da margem de erro — o modelo ainda não sabe o suficiente para justificar gastar a transferência. Guarda-a. `
+              .join("; ")}) só ganha ${bestRefused!.netGainVsHold.toFixed(1)} pts em 5 jornadas, e com ${Math.round(bestRefused!.confidence * 100)}% de confiança isso está dentro da margem de erro — o modelo ainda não sabe o suficiente para justificar gastar a transferência. Guarda-a. `
           : `Esta jornada: não faças nenhuma transferência. `) +
         `Alinha ${recommended.captain?.element.web_name ?? "o teu melhor jogador"} com a braçadeira e guarda a transferência (ficas com ${Math.min(5, state.freeTransfers + 1)} na próxima).`
       : `Esta jornada: ${recommended.moves
@@ -1347,6 +1359,7 @@ export function planTransfers(
     reason: null,
     hold,
     plans: ranked,
+    smallerPlans,
     recommended,
     wildcard,
     scenarios,
@@ -1795,3 +1808,4 @@ export function provenIncumbentBonus(
   }
   return out;
 }
+

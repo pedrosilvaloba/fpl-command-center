@@ -1,7 +1,7 @@
 import RecoveryPanel from "@/components/RecoveryPanel";
 import WeeklyAudit from "@/components/WeeklyAudit";
 import {Suspense} from "react";
-import WeeklyAgent from "@/components/WeeklyAgent";
+import decideWeekly from "@/components/WeeklyAgent";
 import {oneChip} from "@/lib/weeklyPolicy";
 import {
   getBootstrap,
@@ -728,7 +728,10 @@ export default async function Home({
   const eliteMissing = eliteGaps(elite, scored, ownedIdSet);
   // eslint-disable-next-line react-hooks/purity
   const plannerStartedAt = performance.now();
-  const transferAdvice = planTransfers(scored, squadState, {
+  const standardView=teamId===Number(DEFAULT_TEAM_ID)&&!keepIds.length&&!includeIds.length&&!sp.perfil&&!experimentalRecentMinutes&&
+    (view==="hoje"||view==="simular");
+  const baseline = planTransfers(scored, squadState, {
+    compareFreeSizes:standardView,
     ...transferPlanOpts,
     keepIds,
     includeIds,
@@ -737,6 +740,34 @@ export default async function Home({
   });
   // eslint-disable-next-line react-hooks/purity
   const plannerDurationMs = Math.round(performance.now() - plannerStartedAt);
+  // eslint-disable-next-line react-hooks/purity
+  const nowMs = Date.now();
+  const upcomingEvent = bootstrap.events.find(
+    (e) => !e.finished && new Date(e.deadline_time).getTime() > nowMs
+  );
+  // Historic single-owner records belong only to the default team;
+  // never present them as the selected public Team ID's performance.
+  const decisionHistory = teamId === Number(DEFAULT_TEAM_ID)
+    ? await getDecisionHistory()
+    : { configured: false, rows: [], totalDiff: 0, settled: 0 };
+  const original=baseline.recommended;
+  const eligible=standardView && upcomingEvent?.id===fromEvent && squadState.available &&
+    original?.feasible && original.key!=="wildcard" && !getFplDataHealth().degraded;
+  const originalCaptain=original?chooseCaptainWithElite(original.xi,original.captain,elite,
+    captainOverrideMargin(backtest?.metrics.mae)).captain:undefined;
+  const originalVice=original?.viceCaptain?.element.id===originalCaptain?.element.id?original?.captain:original?.viceCaptain;
+  const decision=eligible&&original&&baseline.hold&&upcomingEvent?await decideWeekly({
+    event:fromEvent,now:nowMs,deadline:upcomingEvent.deadline_time,plan:original,
+    hold:baseline.hold,alternatives:[...baseline.plans,...(baseline.smallerPlans??[])],
+    captain:originalCaptain,vice:originalVice,elite,rivals:publicSquads,news:externalResearch,
+    history:decisionHistory,free:squadState.freeTransfers,chip:null,pool:scored,previous:lastPublishedEvent
+  }):null;
+  const selected=decision?.selected;
+  const finalPlan=selected?{...selected.plan,captain:selected.captain,viceCaptain:selected.vice,
+    rationale:decision?.reason??selected.plan.rationale}:original;
+  const transferAdvice=selected&&finalPlan?{...baseline,recommended:finalPlan,
+    plans:[finalPlan,...baseline.plans.filter(p=>p.key!==finalPlan.key)]}:baseline;
+  const changed=!!selected&&(selected.plan!==original||selected.captain.element.id!==originalCaptain?.element.id);
   const policyShadow = compareTransferPolicies(transferAdvice.plans, transferAdvice.recommended);
   if (plannerDurationMs > 3000) {
     console.warn("fpl:slow-transfer-planner", {
@@ -815,11 +846,6 @@ export default async function Home({
         };
 
   // ---- tracking (all optional, all no-ops without Redis) ----------------
-  // eslint-disable-next-line react-hooks/purity
-  const nowMs = Date.now();
-  const upcomingEvent = bootstrap.events.find(
-    (e) => !e.finished && new Date(e.deadline_time).getTime() > nowMs
-  );
   const mayCaptureBenchmarks = process.env.VERCEL_ENV === "production";
   await Promise.all([
     upcomingEvent && mayCaptureBenchmarks && !experimentalRecentMinutes ? snapshotIfMissing(scored, upcomingEvent.id) : Promise.resolve(),
@@ -879,12 +905,13 @@ export default async function Home({
   // read at a glance; the full reasoning lives in the panel below it.
   // A elite anterior é sinal de contexto; não obriga a copiar a capitania
   // noutra jornada. Quando a diferença é pequena, a incerteza é explícita.
-  const captainDecision = chooseCaptainWithElite(
+  const referenceCaptain = chooseCaptainWithElite(
     transferAdvice.recommended?.xi ?? starters,
     transferAdvice.recommended?.captain ?? captain,
     elite,
     captainOverrideMargin(backtest?.metrics.mae)
   );
+  const captainDecision=selected?{...referenceCaptain,captain:selected.captain,reason:decision?.armband??referenceCaptain.reason}:referenceCaptain;
   const decisionCaptain = captainDecision.captain;
   // O VICE PASSA A ESTAR NO CABEÇALHO, AO LADO DO CAPITÃO.
   //
@@ -988,7 +1015,7 @@ export default async function Home({
   const shadowPlan = selectShadowTransferPlan(transferAdvice.plans);
   const advisedChip = advisedPlan?.key==="wildcard" ? "wildcard" :
     chipAdvice.find(c=>c.verdict==="jogar")?.chip ?? null;
-  if (upcomingEvent && mayCaptureBenchmarks && !experimentalRecentMinutes && squadState.available && teamId === Number(DEFAULT_TEAM_ID)) {
+  if (upcomingEvent && mayCaptureBenchmarks && standardView && squadState.available && (!eligible||selected) && !getFplDataHealth().degraded) {
     await recordAdvice(
       {
         event: upcomingEvent.id,
@@ -1003,7 +1030,7 @@ export default async function Home({
         })),
         hitCost: advisedPlan?.hitCost ?? 0,
         chip: advisedChip,
-        captainSource: captainDecision.source,
+        captainSource: selected?"IA":captainDecision.source,
         shadowPlan: shadowPlan ? {
           xi:shadowPlan.xi.map(p=>p.element.id),bench:shadowPlan.bench.map(p=>p.element.id),
           captain:shadowPlan.captain?.element.id??null,vice:shadowPlan.viceCaptain?.element.id??null,
@@ -1028,11 +1055,6 @@ export default async function Home({
       upcomingEvent.deadline_time
     );
   }
-  // Historic single-owner records belong only to the default team;
-  // never present them as the selected public Team ID's performance.
-  const decisionHistory = teamId === Number(DEFAULT_TEAM_ID)
-    ? await getDecisionHistory()
-    : { configured: false, rows: [], totalDiff: 0, settled: 0 };
   // v1.62 — A PÁGINA PESAVA 4,4 MB. Quase tudo era isto: os ~560 jogadores
   // completos (elemento da FPL inteiro, razões, risco, decomposição) eram
   // enviados para o browser porque o Shadow Team é um componente de
@@ -1138,7 +1160,7 @@ export default async function Home({
           title="A decisão desta jornada"
           primary
         >
-          <ActionHero
+          <ActionHero ai={!!selected}
             headline={decisionHeadline}
             captain={decisionCaptain?.element.web_name??"—"}
             vice={decisionVice?.element.web_name??"—"}
@@ -1160,15 +1182,7 @@ export default async function Home({
             )}
           </ActionHero>
           {teamId===Number(DEFAULT_TEAM_ID) && squadState.available && advisedPlan && <RecoveryPanel squads={publicSquads} xi={advisedPlan.xi} event={fromEvent} pool={scored} watched={[...ownedScored,...advisedPlan.squad]} now={nowMs}/>}
-          {teamId===Number(DEFAULT_TEAM_ID) && upcomingEvent?.id===fromEvent &&
-            advisedPlan?.feasible && transferAdvice.hold && squadState.available &&
-            !keepIds.length && !includeIds.length && !sp.perfil && !getFplDataHealth().degraded &&
-            <Suspense fallback={<p className="my-3 text-sm">A comparar o plano com os rivais e as notícias…</p>}>
-              <WeeklyAgent event={fromEvent} deadline={upcomingEvent.deadline_time} now={nowMs}
-                plan={advisedPlan} alternatives={transferAdvice.plans} hold={transferAdvice.hold} captain={decisionCaptain} vice={decisionVice}
-                elite={elite} rivals={publicSquads} news={externalResearch} history={decisionHistory}
-                free={squadState.freeTransfers} chip={advisedChip} pool={scored} previous={lastPublishedEvent}/>
-            </Suspense>}
+          {decision?.panel??(eligible?<p>IA temporariamente indisponível. O plano apresentado é o do modelo.</p>:null)}
           {/* ═══ O ONZE. ═══
               A app dizia quem comprar e quem capitanear, e nunca dizia
               QUEM ALINHA. O plantel são quinze e jogam onze: escolher os
@@ -1190,7 +1204,7 @@ export default async function Home({
           </div>
 
           <details className="mb-4 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-semibold">Comparar capitães e planear chips</summary>
-          <DeferralPanel plan={deferral} />
+          {!changed&&<DeferralPanel plan={deferral} />}
 
           {/* A braçadeira aparecia como um nome sem contexto. Dobra pontos:
               é a decisão semanal de maior alavancagem e a que mais merece
@@ -1387,7 +1401,7 @@ export default async function Home({
                 wildcardAdvised:transferAdvice.wildcard?.advise??false,
                 wildcardGain:transferAdvice.wildcard?.gain??null,
                 wildcardRequired:transferAdvice.wildcard?.requiredGain??null,
-                waiting:deferral?.headline??null,
+                waiting:changed?null:deferral?.headline??null,
                 horizon:multiPeriod?.horizon??requestedHorizon,
                 multiGain:multiPeriod?.available?multiPeriod.gainVsHold:null,
                 multiMoves:multiPeriod?.steps.map(step=>({
@@ -1435,7 +1449,7 @@ export default async function Home({
               </div>
               <div className="mt-4">
                 <SubHeading>E se esperasse e acumulasse mais uma FT?</SubHeading>
-          <DeferralPanel plan={deferral} />
+          {!changed&&<DeferralPanel plan={deferral} />}
                 <p className="mt-2 text-xs text-text-muted">
                   Projeção condicional feita com a informação de hoje. Ainda não é um otimizador
                   completo de sequências de transferências em várias jornadas.

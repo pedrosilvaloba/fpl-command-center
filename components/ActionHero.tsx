@@ -1,13 +1,13 @@
 import type {ReactNode} from "react";
 
 export default function ActionHero({
-  headline, captain, vice, freeTransfers, bank, gain, simHref, children,
+  ai, headline, captain, vice, freeTransfers, bank, gain, simHref, children,
 }:{
-  headline:string;captain:string;vice:string;freeTransfers:number|null;
+  ai?:boolean;headline:string;captain:string;vice:string;freeTransfers:number|null;
   bank:number|null;gain:number|null;simHref:string;children?:ReactNode;
 }){
   return <div className="action-hero">
-    <div className="action-hero-eyebrow">PLANO DO MODELO</div>
+    <div className="action-hero-eyebrow">{ai?"PLANO DA IA":"PLANO DO MODELO"}</div>
     <h2 className="action-hero-headline">{headline}</h2>
     <div className="action-hero-quick">
       <div><span>CAPITÃO</span><strong>{captain}</strong></div>

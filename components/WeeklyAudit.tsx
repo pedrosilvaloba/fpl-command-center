@@ -3,7 +3,7 @@ import {getEventLive} from "@/lib/fpl-client";
 import {simulateLineup,type SimulatedPlayer} from "@/lib/lineupsettlement";
 
 type Line=Omit<Parameters<typeof simulateLineup>[0],"players">;
-type Saved={event:number;at:number;choice:string;plan:Line;hold:Line};
+type Saved={event:number;at:number;choice:string;plan:Line;hold:Line;agent:Line};
 type Score={event:number;agent:number;model:number;hold:number};
 export default async function WeeklyAudit({events,positions}:{
  events:{id:number;finished:boolean;deadline_time:string}[];positions:Map<number,number>
@@ -11,7 +11,7 @@ export default async function WeeklyAudit({events,positions}:{
  try{
   const redis=getRedis();
   if(!redis)return null;
-  const keys=events.map(e=>"weekly:freeze:"+e.deadline_time);
+  const keys=events.map(e=>"weekly:lead-freeze:"+e.deadline_time);
   if(!keys.length)return null;
   const saved=await redis.mget<(Saved|null)[]>(...keys);
   const rows:Score[]=[];
@@ -30,8 +30,9 @@ export default async function WeeklyAudit({events,positions}:{
         points:Number(e.stats.total_points),minutes:Number(e.stats.minutes)});
     }
     const a=simulateLineup({...s.plan,players}),b=simulateLineup({...s.hold,players});
-    if(!a.reliable||!b.reliable){pending++;continue}
-    const result={event:s.event,agent:s.choice==="manter"?b.points:a.points,model:a.points,hold:b.points};
+    const agent=simulateLineup({...s.agent,players});
+    if(!a.reliable||!b.reliable||!agent.reliable){pending++;continue}
+    const result={event:s.event,agent:agent.points,model:a.points,hold:b.points};
     await redis.set(key,result,{ex:31536000});
     rows.push(result);
   }
@@ -40,7 +41,7 @@ export default async function WeeklyAudit({events,positions}:{
     <p>{rows.length} jornadas avaliadas · {pending} por apurar</p>
     {rows.length>0&&<p>IA vs. modelo · {rows.reduce((n,r)=>n+r.agent-r.model,0)} pts. IA vs. manter · {rows.reduce((n,r)=>n+r.agent-r.hold,0)} pts.</p>}
     {rows.map(r=><p key={r.event}>J{r.event} · IA {r.agent} · Modelo {r.model} · Manter {r.hold}</p>)}
-    <p className="text-xs text-text-muted">Primeiro parecer guardado antes do fecho. Simulação de uma jornada com capitão, substituições e penalizações, sem chips nos três cenários. Exclui Wildcard e Free Hit. A análise mais recente pode já ter mudado.</p>
+    <p className="text-xs text-text-muted">Primeira decisão da IA guardada antes do fecho, incluindo a escolha do capitão. Simulação de uma jornada com capitão, substituições e penalizações, sem chips nos três cenários. Exclui Wildcard e Free Hit. A análise mais recente pode já ter mudado.</p>
   </section>;
  }catch{return <p>A avaliação da IA está temporariamente indisponível.</p>}
 }

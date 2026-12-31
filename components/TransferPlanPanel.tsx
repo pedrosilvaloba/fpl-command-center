@@ -189,7 +189,7 @@ function PlanCard({
 
       {plan.key !== "manter" && plan.requiredEdge > 0 && (
         <p className="mb-2 font-mono text-[11px] tabular text-text-muted">
-          barra para este plano:{" "}
+          Margem do modelo ·{" "}
           <strong className="text-text">
             +{plan.requiredEdge.toFixed(1)} pts
           </strong>{" "}
@@ -198,7 +198,7 @@ function PlanCard({
             <>
               {" "}
               · este ganha {plan.netGainVsHold >= 0 ? "+" : ""}
-              {plan.netGainVsHold.toFixed(1)}, por isso não é recomendado
+              {plan.netGainVsHold.toFixed(1)} {isRecommended?"· exceção da IA":"· abaixo da margem"}
             </>
           )}
         </p>
@@ -345,3 +345,4 @@ export default function TransferPlanPanel({
     </div>
   );
 }
+
