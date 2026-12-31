@@ -1,3 +1,6 @@
+import AskFPL from "@/components/AskFPL";
+import {publishAsk} from "@/lib/askSnapshot";
+import {askCookie,authenticated} from "@/lib/askSession";
 import {compareFreePlans,assessPlan,legal,reprice,type Proof} from "@/lib/decisionGate";
 import {decisionMargin,type TransferPlan as WeeklyPlan} from "@/lib/transferplan";
 import {recentRoles} from "@/lib/recentRoles";
@@ -1119,6 +1122,15 @@ export default async function Home({
   const shadowPlan = selectShadowTransferPlan(transferAdvice.plans);
   const advisedChip = temporary?"freehit":advisedPlan?.key==="wildcard" ? "wildcard" :
     chipAdvice.find(c=>c.verdict==="jogar")?.chip ?? null;
+  // Keep the side conversation separate from the recorded matchweek decision.
+  const askConfig=eligible&&upcomingEvent&&advisedPlan&&wait&&!getFplDataHealth().degraded&&mayCaptureBenchmarks?
+    await publishAsk({event:fromEvent,previous:lastPublishedEvent,deadline:upcomingEvent.deadline_time,at:nowMs,
+      team:String(teamId),pool:scored,state:squadState,hold:wait,plan:advisedPlan,chip:advisedChip,
+      calendar:chipCalendar.slots.map(({event,chip})=>({event,chip})),news:decision?.askEvidence,
+      recent:verified?recentMinutes?.players:undefined,elite:elite?.event===lastPublishedEvent?elite:null,rivals:publicSquads},
+      await authenticated((await cookies()).get(askCookie)?.value).catch(()=>false)).catch(()=>null):null;
+  const askPanel=askConfig?<AskFPL config={askConfig}/>:standardView&&mayCaptureBenchmarks?
+    <p id="perguntar" className="mb-4 text-xs text-text-muted">Perguntas à IA indisponíveis nesta atualização. <a className="underline" href={viewHref(teamId,view)}>Atualizar dados</a></p>:null;
   if (upcomingEvent && mayCaptureBenchmarks && standardView && squadState.available && advisedPlan && lineOf(advisedPlan,advisedChip) && !getFplDataHealth().degraded) {
     if(control&&baseline.hold)await freezeWeekly({archive:{...decision?.archive,preflight,finalCheck,ftRows},event:fromEvent,deadline:upcomingEvent.deadline_time,plan:advisedPlan,chip:advisedChip,hold:baseline.hold,model:control,modelChip,ai:!!selected,state:squadState,sources:decision?.sources??[],pool:scored,tokens:decision?.tokens??0}).catch(()=>console.warn("snapshot unavailable"));
     await recordAdvice(
@@ -1289,6 +1301,7 @@ export default async function Home({
               </details>}
             </div>}
           </ActionHero>
+          {askPanel}
           {/* ═══ O ONZE. ═══
               A app dizia quem comprar e quem capitanear, e nunca dizia
               QUEM ALINHA. O plantel são quinze e jogam onze: escolher os
@@ -1489,6 +1502,7 @@ export default async function Home({
         </>)}
         {view === "simular" && (<>
           <TierHeading label="Simular" note="escolhe uma opção e vê a equipa" />
+          {askPanel}
           {advisedPlan&&baseline.hold&&<CompareNow plan={advisedPlan} hold={decision?.checkedHold??baseline.hold} chip={advisedChip}/>}
           <Section id="laboratorio" title="Experimentar outro plano"
             eyebrow="Sem alterar a tua equipa FPL">

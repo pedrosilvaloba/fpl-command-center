@@ -208,3 +208,7 @@ import {EMPTY_SQUAD_STATE} from "../lib/squadstate";
 }
 
 import "./duel.test";
+
+import "./askPlayers.test";
+import "./askPlans.test";
+import "./askCoach.test";

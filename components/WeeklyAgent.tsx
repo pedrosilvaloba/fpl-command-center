@@ -324,7 +324,7 @@ export default async function decideWeekly(i:Input){
       {players.map(p=><div key={p.nome} className="border-t border-border py-2 text-xs">{p.nome} · {p.xp} xP · {p.min??"—"} min previstos · saldo {p.saldo} · onze da liga {p.onzeLiga}/{rivals.length} · elite {p.elitePct??"—"}%{p.aviso?" · FPL · "+p.aviso:""}</div>)}
     </details>
   </section>;
-  return {panel,selected,gate,checkedHold,archive:{gate,proof,model,system:analystSystem,data,answer,proposedChip,
+  return {panel,selected,gate,checkedHold,askEvidence:{views:Object.fromEntries(view),press:signals,top,similar},archive:{gate,proof,model,system:analystSystem,data,answer,proposedChip,
     hearing,vote,analystSide:pair?.analystSide,judgeAt:judge&&typeof judge!=="string"?judge.at:null,sourceTimes:votes.map(x=>[x.source,x.team,x.at]),
     choice:answer?.choice,generatedAt:typeof result==="string"?null:result.at},chip:proposedChip,
     tokens:(typeof result==="string"?0:result.tokens)+(judge&&typeof judge!=="string"?judge.tokens:0),
