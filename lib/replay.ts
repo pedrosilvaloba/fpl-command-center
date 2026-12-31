@@ -192,16 +192,3 @@ export async function resumeReplay(){
  }
  }finally{await db.del(prefix+"runner")}
 }
-export async function verifyReplay(){
- const db=getRedis()!;
- const data=["b","f","weeks","h",...Array.from({length:12},(_,i)=>"pool"+i),...Array.from({length:18},(_,i)=>"math"+(i+1))];
- await Promise.all(data.map(k=>db.expire(prefix+k,604800)));
- const report=[];
- for(let g=1;g<=18;g++){
- const c=await context(g),m=await dry(g);
- const choices=menu(c,g===1?initial:(await dry(g-1)).s,g);
- const a=score(c,choices[0]);
- report.push([g,a.pts,m.model.pts,choices.length,Math.max(...choices.map(x=>x.hit))]);
- }
- return report;
-}

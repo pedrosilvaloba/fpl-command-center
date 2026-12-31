@@ -39,14 +39,21 @@ export default async function ReplayResults(){
  if(!rows.length)return null;
  const last=rows.find(x=>x.g===18);
  const settled=last?await close18(last).catch(()=>false):false;
- const complete=rows.filter(x=>x.managed&&x.ai&&(x.g!==18||settled));
+ const closed=rows.filter(x=>x.g!==18||settled);
  const sum=(r:Row[],k:typeof keys[number])=>r.reduce((n,x)=>n+x[k]!.pts,0);
  const total=(r:Row[])=>r.reduce((n,x)=>n+x.real,0);
  return <section id="simulacao18" className="space-y-3 rounded-xl border border-border p-4 text-sm">
  <strong>Simulação retroativa · J1–18</strong>
  <p>{rows.filter(x=>x.ai).length}/18 escolhas da IA com o teu plantel · {rows.filter(x=>x.managed).length}/18 com gestão independente.</p>
- <p>Comparação comum até à J{complete.at(-1)?.g} · Tu {total(complete)} pts</p>
- {keys.map((k,i)=><div key={k} className="flex justify-between"><span>{labels[i]}</span><b>{sum(complete,k)} pts ({sum(complete,k)-total(complete)>0?"+":""}{sum(complete,k)-total(complete)})</b></div>)}
+ <p>J1–{closed.at(-1)?.g} · Tu {total(closed)} · Modelo com os teus 15 {sum(closed,"fixed")} · Modelo com gestão livre {sum(closed,"model")}</p>
+ {(["ai","managed"] as const).map(k=>{
+ const paired=closed.filter(x=>x[k]);
+ if(!paired.length)return null;
+ const diff=sum(paired,k)-total(paired);
+ return <div key={k} className="rounded-lg border border-border p-3">
+ <b>{k==="ai"?"Teus 15":"Gestão livre"} · {paired.length===1?"J1":"J1–"+paired.at(-1)?.g}</b>
+ <p>Tu {total(paired)} · Modelo {sum(paired,k==="ai"?"fixed":"model")} · IA {sum(paired,k)} ({diff>0?"+":""}{diff} pts face a ti)</p></div>
+ })}
  <p className="text-xs text-text-muted">Nos teus 15 mantêm-se as tuas compras, chips e penalizações. Na gestão livre cada equipa começa com £100 M. Preços históricos, minutos e forma anteriores ao prazo. Sem arquivo completo de notícias, lesões ou previsões iniciais. As escolhas foram reconstruídas hoje.</p>
  <table className="w-full text-right tabular-nums text-xs"><thead><tr><th rowSpan={2}>J</th><th rowSpan={2}>Tu</th><th colSpan={2}>Teus 15</th><th colSpan={2}>Gestão livre</th></tr><tr><th>Modelo</th><th>IA</th><th>Modelo</th><th>IA</th></tr></thead>
  <tbody>{rows.map(r=><tr key={r.g}><td>{r.g}{r.g===18&&!settled?"*":""}</td><td>{r.real}</td>{keys.map(k=><td key={k}>{r[k]?.pts??"—"}</td>)}</tr>)}</tbody></table>
