@@ -1,3 +1,4 @@
+import {recentRoles} from "@/lib/recentRoles";
 import CompareNow from "@/components/CompareNow";
 import {lineOf} from "@/lib/decisionCheck";
 import {freezeWeekly} from "@/lib/freezeWeekly";
@@ -514,12 +515,13 @@ export default async function Home({
   // ambas recolhidas pelo cron e lidas do Redis. Sem elas a página funciona
   // exatamente como antes.
   const eliteRedis = getRedis();
-  const [lastSeasonTable, elite, recentMinutes] = await Promise.all([
+  const [lastSeasonTable, elite, recentMinutes,roleHistory] = await Promise.all([
     loadLastSeasonTable(),
     eliteRedis
       ? eliteRedis.get(ELITE_KEY).then(normalizeElite).catch(() => null)
       : Promise.resolve(null),
     readRecentMinutes(),
+    recentRoles(bootstrap,fromEvent).catch(()=>null),
   ]);
   const rawScored = buildScoredPlayers(
     bootstrap,
@@ -571,7 +573,7 @@ export default async function Home({
   for(const p of scored){
     const history=verified?recentMinutes?.players[String(p.element.id)]:null;
     const mates=scored.filter(x=>x.team.id===p.team.id&&x.element.id!==p.element.id&&x.element.chance_of_playing_next_round===0&&x.element.minutes>=450);
-    p.contextForm={minutes:history?.minutes.slice(-5)??[],absent:mates.map(x=>x.element.web_name),previous:lastSeasonTable.get(p.element.id)?.xg90};
+    p.contextForm={role:roleHistory?.[p.element.id],minutes:history?.minutes.slice(-5)??[],absent:mates.map(x=>x.element.web_name),previous:lastSeasonTable.get(p.element.id)?.xg90};
   }
   // As opiniões externas entram AQUI, sobre um modelo já formado. O
   // resultado do cruzamento é guardado para o ecrã: a contagem de
@@ -1038,7 +1040,7 @@ export default async function Home({
   const advisedChip = temporary?"freehit":advisedPlan?.key==="wildcard" ? "wildcard" :
     chipAdvice.find(c=>c.verdict==="jogar")?.chip ?? null;
   if (upcomingEvent && mayCaptureBenchmarks && standardView && squadState.available && advisedPlan && lineOf(advisedPlan,advisedChip) && !getFplDataHealth().degraded) {
-    if(control&&baseline.hold)await freezeWeekly({event:fromEvent,deadline:upcomingEvent.deadline_time,plan:advisedPlan,chip:advisedChip,hold:baseline.hold,model:control,modelChip,ai:!!selected,state:squadState,sources:decision?.sources??[],pool:scored,tokens:decision?.tokens??0}).catch(()=>console.warn("snapshot unavailable"));
+    if(control&&baseline.hold)await freezeWeekly({archive:decision?.archive,event:fromEvent,deadline:upcomingEvent.deadline_time,plan:advisedPlan,chip:advisedChip,hold:baseline.hold,model:control,modelChip,ai:!!selected,state:squadState,sources:decision?.sources??[],pool:scored,tokens:decision?.tokens??0}).catch(()=>console.warn("snapshot unavailable"));
     await recordAdvice(
       {
         event: upcomingEvent.id,

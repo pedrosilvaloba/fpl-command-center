@@ -32,7 +32,7 @@ import { recentMinutesVariant, type RecentMinutesSnapshot } from "./recentminute
 
 export interface ScoredPlayer {
   goalEnvironmentNext?:number;
-  contextForm?:{minutes:number[];absent:string[];previous?:number};
+  contextForm?:{role?:ReturnType<typeof import("./roleEvidence").evidence>;minutes:number[];absent:string[];previous?:number};
   element: FplElement;
   team: FplTeam;
   positionShort: string;

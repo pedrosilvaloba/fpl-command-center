@@ -350,3 +350,18 @@ summary {cursor:pointer; padding-block:.45rem}
 #onze button {min-width:0}
 #onze button img {max-width:100%;height:auto}
 @media(max-width:430px){#fazer>.card-primary{padding:8px}#onze .gap-x-1{column-gap:2px}.action-hero-quick{grid-template-columns:repeat(auto-fit,minmax(min(100%,108px),1fr))}}
+@media(max-width:639px){
+ #laboratorio,#laboratorio .grid>*,#laboratorio details,#laboratorio .card{min-width:0;max-width:100%;overflow-wrap:anywhere}
+ #laboratorio .card{padding:10px}
+ #laboratorio .grid:not([class*="grid-cols-"]){grid-template-columns:minmax(0,1fr)}
+ #laboratorio div.flex:has(>span.ml-auto.shrink-0){flex-wrap:wrap;gap:4px}
+ #laboratorio div.flex:has(>span.ml-auto.shrink-0)>.truncate{white-space:normal;overflow:visible}
+ #laboratorio div.flex:has(>img[width="18"]){gap:4px}
+ #laboratorio div.flex:has(>img[width="18"])>.w-9{width:21px}
+ #laboratorio div.flex:has(>img[width="18"])>.w-10{width:25px}
+ #laboratorio div.flex:has(>img[width="18"])>.truncate{white-space:normal;overflow-wrap:anywhere}
+ #laboratorio div.flex:has(>img[width="18"]) button{padding:6px 3px}
+ #laboratorio .eyebrow{letter-spacing:.03em}
+ #estudo3,#historico18{padding:10px;overflow-x:auto}
+ main>section,main>details{min-width:0}
+}

@@ -214,6 +214,12 @@ export default function PitchView({
             <strong>{profile(selectedPlayer).role} · estimativa estatística</strong>
             <p>{selectedPlayer.element.minutes} min · {selectedPlayer.element.goals_scored} golos · {selectedPlayer.element.assists} assistências</p>
             <p>Por 90 min · xG {profile(selectedPlayer).xG90??"—"} · xA {profile(selectedPlayer).xA90??"—"}</p>
+            {selectedPlayer.contextForm?.role&&<div className="my-2 rounded-lg border border-border p-2">
+              <strong>{selectedPlayer.contextForm.role.trend}</strong>
+              <p>Por 90 min · até seis jornadas fechadas com participação</p>
+              {[selectedPlayer.contextForm.role.last,selectedPlayer.contextForm.role.before].map((s,i)=><p key={i}>{i?"Anteriores":"Últimas três"} · {s.minutes} min · {selectedPlayer.element.element_type===1?"defesas "+(s.saves??"—"):"xG "+(s.xG??"—")+" · xA "+(s.xA??"—")+" · ações defensivas "+(s.defensive??"—")}</p>)}
+              <p>Indicadores de produção, sem localização em campo. Mínimo de 135 minutos por período.</p>
+            </div>}
             <p>Minutos recentes · {selectedPlayer.contextForm?.minutes.join(" → ")||"sem sequência validada"}</p>
             {selectedPlayer.contextForm?.previous!=null&&<p>Época passada · {selectedPlayer.contextForm.previous.toFixed(2)} xG por 90 min</p>}
             {!!selectedPlayer.contextForm?.absent.length&&<p>Baixas no clube · {selectedPlayer.contextForm.absent.join(", ")}. Rever distribuição de minutos e bolas paradas.</p>}

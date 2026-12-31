@@ -84,3 +84,8 @@ assert.equal(allocate(19,["bboost","3xc"],lastWeeks,expiryOptions).today,"bboost
 assert.equal(allocate(38,["3xc"],[],expiryOptions).today,"3xc");
 assert.equal(allocate(19,["freehit"],[],[{chip:"freehit",now:-1,later:0}]).today,null);
 console.log("Shared chip opportunity and expiry checks passed");
+import {evidence} from "../lib/roleEvidence";
+const data6=[.1,.1,.1,.4,.4,.4].map(expected_goals=>({minutes:90,expected_goals,expected_assists:.1}));
+assert.equal(evidence(data6,3).trend,"Mais ocasiões de finalização");
+assert.equal(evidence(data6.slice(-3),3).trend,"Amostra insuficiente");
+assert.equal(evidence(data6.map(x=>({...x,expected_assists:undefined})),3).last.xA,null);

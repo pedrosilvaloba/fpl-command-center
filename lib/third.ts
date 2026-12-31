@@ -1,3 +1,4 @@
+import {evidence} from "./roleEvidence";
 import {allocate} from "./chipChoice";
 import {instruction,profile} from "./football";
 import {getEntryTransfers} from "./fpl-client";
@@ -101,7 +102,7 @@ function describe(c:C,options:O[]){
  const xi=o.line.xi.map(k=>c.by.get(k)!);
  return [i,o.chip||"-",o.hit,o.state.free,o.state.bank,o.line.xi,o.line.bench,o.line.captain,o.line.vice,rnd(total(xi,xp)-o.hit),rnd(total(xi,p=>p.expectedPoints)-o.hit)];
  });
- return {plans,players:Array.from(players.values(),p=>[id(p),p.element.element_type,xp(p),p.expectedPoints,Math.round(min(p)),p.formNum,p.priceM,arm(p).value,arm(p).multi,arm(p).haul,p.nextOpponents,profile(p)])};
+ return {plans,players:Array.from(players.values(),p=>[id(p),p.element.element_type,xp(p),p.expectedPoints,Math.round(min(p)),p.formNum,p.priceM,arm(p).value,arm(p).multi,arm(p).haul,p.nextOpponents,profile(p),evidence(c.hist.get(id(p))??[],p.element.element_type)])};
 }
 type Decision={plan:number;style:number;captain:number;start:number;first:number};
 function apply(c:C,opts:O[],d:Decision){
@@ -157,7 +158,7 @@ export async function runThird(g:number){
  const {state,estimated}=g===1?{state:core.initial,estimated:0}:await permanentBefore(g,c);
  const reset=g===1?{choices:[a],slot:[],hold:a}:choose(c,state,g);
  const A=describe(c,[a]),B=describe(c,b.choices);
- const prompt=instruction+" C uses the actual permanent squad BEFORE transfers each week. Choose independently, never copy A or use its changes as evidence. In week 1 C equals A. Player last field is role proxy and season data. Decide independently as an FPL manager before this deadline. A uses the real squad and chip, ignore cash. B is a separate rolling season with your own transfers and chips (one set expires J19). Choose a plan by index. For each, construct your XI by style 0 projection, 1 secure minutes, 2 upside. start can force one player ID into XI. first can promote one reserve. captain chooses an ID in your XI, with reliable minutes. 0 means trust optimiser. No external results. Players: ID, position 1 GK to 4 FWD, xP, xP5, minutes, form, price, armband score, estimated 2+ goals probability, approximate 10+ probability, fixtures. Plans: index, chip, hit, free next, bank tenths, XI, bench, C, V, xP and xP5 excluding captain and chip, net of hit. Use upside, role, price prior, long-term reliability and opponent. Avoid chasing one high return or unnecessary hits. Compare full XI against hold. Protect flexible moves and future chip opportunities. Calendar is tentative. Use independent reasoning for both.";
+ const prompt=instruction+" C uses the actual permanent squad BEFORE transfers each week. Choose independently, never copy A or use its changes as evidence. In week 1 C equals A. Player last two fields are season profile and recent production. Decide independently as an FPL manager before this deadline. A uses the real squad and chip, ignore cash. B is a separate rolling season with your own transfers and chips (one set expires J19). Choose a plan by index. For each, construct your XI by style 0 projection, 1 secure minutes, 2 upside. start can force one player ID into XI. first can promote one reserve. captain chooses an ID in your XI, with reliable minutes. 0 means trust optimiser. No external results. Players: ID, position 1 GK to 4 FWD, xP, xP5, minutes, form, price, armband score, estimated 2+ goals probability, approximate 10+ probability, fixtures. Plans: index, chip, hit, free next, bank tenths, XI, bench, C, V, xP and xP5 excluding captain and chip, net of hit. Use upside, role, long-term reliability and opponent. Avoid chasing one high return or unnecessary hits. Compare full XI against hold. Protect flexible moves and future chip opportunities. Calendar is tentative. Use independent reasoning for both.";
  const payload={C:describe(c,reset.choices),resetUsed:state.used,resetFree:state.free,resetCalendar:reset.slot,resetSquad:Object.keys(state.paid),week:g,free:s.free,priorSquad:Object.keys(s.paid),used:s.used,calendar:b.slot,A,B};
  const field=(n:number)=>({type:"object",additionalProperties:false,required:["plan","captain","style","start","first"],properties:{plan:{type:"integer",enum:Array.from({length:n},(_,i)=>i)},style:{type:"integer",enum:[0,1,2]},captain:{type:"integer"},start:{type:"integer"},first:{type:"integer"}}});
  if(!await db.set(tag+"lock"+g,1,{nx:true,ex:120}))throw Error("busy");

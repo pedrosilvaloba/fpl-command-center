@@ -19,10 +19,11 @@ export function extractPress(html:string,article:EditorialFinding,players:Scored
    for(const {sentence} of paragraphs){
      if(!names.some(n=>(" "+normal(sentence)+" ").includes(" "+n+" ")))continue;
      if(/not ruled out|no injury|no longer suspended|not injured|not expected to miss/i.test(sentence))continue;
+     const role=/playing (?:as |at )?(?:a |an )?(?:wing.back|full.back|central striker|right.back|left.back|number (?:ten|10|nine|9)|centre.forward|false nine)|moved (?:into midfield|further forward|to the wing)|taking (?:corners|penalties)|on penalty duty/i.test(sentence);
      const status=/ruled out|will miss|will not play|won't play|not available|unavailable|suspended/i.test(sentence)?"Possível baixa"
        :/doubt|assess|late test|wait and see|not sure|struggl|injur|fitness|knock/i.test(sentence)?"Disponibilidade por confirmar"
        :/rotation|rotate|minutes|rested|start|bench/i.test(sentence)?"Atenção aos minutos"
-       :/back in training|available|recovered|fit again/i.test(sentence)?"Possível regresso":null;
+       :/back in training|available|recovered|fit again/i.test(sentence)?"Possível regresso":role?"Indício de alteração de função · confirmar na fonte":null;
      if(!status)continue;
      found.push({id:p.element.id,club:p.team?.short_name,name:p.element.web_name,status,source:article.source,url:article.url,at:article.publishedAt,context:sentence.trim().slice(0,600)});
      break;
@@ -51,7 +52,7 @@ export async function press(articles:EditorialFinding[],players:ScoredPlayer[],n
   /team news|injur|press conference|fitness|fpl notes|live updates|early team|champions league|europa league|fa cup|carabao|rotation|suspended|team update/i.test(a.title))
   .sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt)).slice(0,9);
  const reports=await Promise.all(relevant.map(async a=>{
-   const key="fpl:press:v5:"+a.url;
+   const key="fpl:press:v6:"+a.url;
    try{
     const cached=await db.get<Signal[]>(key);
     if(cached)return cached;
