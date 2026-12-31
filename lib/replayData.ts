@@ -9,7 +9,7 @@ export async function memo<T>(k:string,fn:()=>Promise<T>){
  const prev=await db.get<string>(key);
  if(prev)return JSON.parse(gunzipSync(Buffer.from(prev,"base64")).toString()) as T;
  const result=await fn();
- await db.set(key,gzipSync(JSON.stringify(result)).toString("base64"),{ex:86400});
+ await db.set(key,gzipSync(JSON.stringify(result)).toString("base64"),{ex:604800});
  return result;
 }
 async function batch<T,U>(xs:T[],fn:(x:T)=>Promise<U>){

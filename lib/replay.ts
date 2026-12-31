@@ -122,3 +122,56 @@ export async function dry(g:number):Promise<{s:State;model:ReturnType<typeof sco
  return {s:choices[0].state,model:score(c,choices[0]),fixed:score(c,fixed(c)),real:c.check,official:c.official,count:choices.length,arch:c.arch,prior:c.prior};
  });
 }
+function variants(c:C,bases:O[]){
+ const opts:O[]=[];
+ for(const o of bases){
+  const squad=[...o.line.xi,...o.line.bench].map(k=>c.by.get(k)!);
+  for(const style of [0,1]){
+   const line=lineup(squad,style);
+   const sorted=line.xi.map(k=>c.by.get(k)!).sort((a,b)=>xp(b)-xp(a));
+   const candidates=[line.captain,...sorted.slice(0,3).filter(p=>xp(sorted[0])-xp(p)<=1.5).map(id)];
+   for(const captain of new Set(candidates)){
+    const vice=captain===line.captain?line.vice:id(sorted.find(x=>id(x)!==captain)!);
+    const v={...o,line:{...line,captain,vice}};
+    if(!opts.some(x=>x.chip===o.chip&&JSON.stringify(x.line)===JSON.stringify(v.line)))opts.push(v);
+   }
+  }
+ }
+ return opts;
+}
+function brief(c:C,opts:O[]){
+ const used=new Set(opts.flatMap(o=>[...o.line.xi,...o.line.bench]));
+ const p=(k:number)=>c.by.get(k)!;
+ return {players:[...used].map(k=>[k,p(k).element.element_type,xp(p(k)),p(k).expectedPoints,p(k).expectedMinutesNext,Number(p(k).element.form),p(k).element.minutes,price(p(k))]),
+ options:opts.map(({chip,line:l,hit,state},i)=>[i,chip||"-",hit,state.free,state.bank,l.captain,l.vice,l.xi,l.bench,round(sum(l.xi.map(k=>xp(p(k))))+xp(p(l.captain))*(chip==="3xc"?2:1)+(chip==="bboost"?sum(l.bench.map(k=>xp(p(k)))):0)-hit),round(sum(l.xi.map(k=>p(k).expectedPoints))-hit)])};
+}
+export const resultKey=(g:number)=>prefix+"locked:"+g;
+export type Outcome=Awaited<ReturnType<typeof dry>>&{ai:ReturnType<typeof score>;managed:ReturnType<typeof score>;next:State;g:number};
+export async function play(g:number){
+ const db=getRedis()!;
+ if(!Number.isInteger(g)||g<1||g>18||process.env.VERCEL_ENV!=="production"||!process.env.OPENAI_API_KEY)throw Error("unavailable");
+ const existing=await db.get<Outcome>(resultKey(g));
+ if(existing)return existing;
+ const prev=g===1?initial:(await db.get<Outcome>(resultKey(g-1)))?.next;
+ if(!prev)throw Error("previous missing");
+ const c=await context(g),math=await dry(g);
+ const A=variants(c,[fixed(c)]),B=variants(c,menu(c,prev,g));
+ if(!A.length||!B.length)throw Error("empty");
+ const system="És o decisor semanal de Fantasy Premier League. Escolhe independentemente duas opções para maximizar pontos. A: só onze, banco e capitão nesta jornada com plantel e chip fixos, ignora saldo e livres. B: gere a época até J38. Podes contrariar a referência matemática (índice 0). Pondera forma, minutos, rotação, calendário refletido nas projeções, ganhos a cinco jornadas, custo e flexibilidade. Os chips disponíveis caducam no fim da J19, só um por semana. Free Hit reverte. Previsões iniciais incertas, evita reagir a um só jogo e gastar cedo sem ganho robusto. Não uses resultados externos. Jogadores=[ID, posição, previsão agora, previsão em 5 jornadas, minutos previstos, forma, minutos acumulados, preço em décimas]. Opções=[índice, chip, custo em pontos, livres seguintes, saldo em décimas, capitão, vice, onze, banco por ordem, projeção líquida agora incluindo capitão e chip, projeção do onze a 5 jornadas sem capitão, com penalização]. Escolhe um índice por equipa.";
+ const data={jornada:g,livres:prev.free,plantelAnterior:Object.keys(prev.paid),chips:chips.filter(x=>!prev.used.includes(x)),A:brief(c,A),B:brief(c,B)};
+ if(!await db.set(prefix+"busy:"+g,1,{nx:true,ex:90}))throw Error("busy");
+ const quota="weekly:quota:"+new Date().toISOString().slice(0,10);
+ const ok=await db.eval("local v=tonumber(redis.call('GET',KEYS[1]) or 0); if v>=20 then return 0 end; redis.call('INCR',KEYS[1]);redis.call('EXPIRE',KEYS[1],172800);return 1",[quota],[]);
+ if(!ok){await db.del(prefix+"busy:"+g);throw Error("quota")}
+ const prop=(opts:O[])=>({type:"integer",enum:opts.map((_,i)=>i)});
+ const r=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",cache:"no-store",signal:AbortSignal.timeout(45000),
+ headers:{Authorization:"Bearer "+process.env.OPENAI_API_KEY,"Content-Type":"application/json"},
+ body:JSON.stringify({model:"gpt-6-luna",store:false,reasoning_effort:"low",max_completion_tokens:1600,messages:[{role:"system",content:system},{role:"user",content:JSON.stringify(data)}],response_format:{type:"json_schema",json_schema:{name:"choices",strict:true,schema:{type:"object",additionalProperties:false,required:["A","B"],properties:{A:prop(A),B:prop(B)}}}}})});
+ if(!r.ok)throw Error("status "+r.status);
+ const answer=JSON.parse((await r.json()).choices[0].message.content);
+ const x=A[answer.A],y=B[answer.B];
+ if(!x||!y)throw Error("invalid");
+ const result={...math,g,ai:score(c,x),managed:score(c,y),next:y.state};
+ await db.set(resultKey(g),result,{ex:31536000,nx:true});
+ return result;
+}
