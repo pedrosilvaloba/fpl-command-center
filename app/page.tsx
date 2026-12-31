@@ -1165,7 +1165,7 @@ export default async function Home({
             !keepIds.length && !includeIds.length && !sp.perfil && !getFplDataHealth().degraded &&
             <Suspense fallback={<p className="my-3 text-sm">A comparar o plano com os rivais e as notícias…</p>}>
               <WeeklyAgent event={fromEvent} deadline={upcomingEvent.deadline_time} now={nowMs}
-                plan={advisedPlan} hold={transferAdvice.hold} captain={decisionCaptain} vice={decisionVice}
+                plan={advisedPlan} alternatives={transferAdvice.plans} hold={transferAdvice.hold} captain={decisionCaptain} vice={decisionVice}
                 elite={elite} rivals={publicSquads} news={externalResearch} history={decisionHistory}
                 free={squadState.freeTransfers} chip={advisedChip} pool={scored} previous={lastPublishedEvent}/>
             </Suspense>}
