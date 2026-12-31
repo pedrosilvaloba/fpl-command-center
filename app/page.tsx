@@ -1,3 +1,6 @@
+import {expiry,refine,wcSafe,min,leaders} from "@/lib/strategy26";
+import LongReview from "@/components/LongReview";
+import {nextFactor} from "@/lib/longReview";
 import RecoveryPanel from "@/components/RecoveryPanel";
 import SeasonComparison from "@/components/SeasonComparison";
 import WeeklyAudit from "@/components/WeeklyAudit";
@@ -123,7 +126,7 @@ import {
   captainOverrideMargin,
 } from "@/lib/elite";
 import { recordAdvice, getDecisionHistory } from "@/lib/decisions";
-import { planChipCalendar } from "@/lib/chipcalendar";
+import { fullCalendar } from "@/lib/chipcalendar";
 import { loadLastSeasonTable } from "@/lib/jobs";
 import { fetchLeagueChipState } from "@/lib/rivalchips";
 import { EMPTY_LEAGUE_CHIP_STATE } from "@/lib/rivalchips";
@@ -556,7 +559,10 @@ export default async function Home({
     backtest ? backtest.metrics.events.length : 0
   );
   const dispersion = applyDispersionCorrection(levelled, dispersionCorrection);
-  const scored = dispersion.applied;
+  const verified=validProspectiveMinutesSnapshot(recentMinutes,fromEvent,bootstrap.events.find(e=>e.id===fromEvent)?.deadline_time??"");
+  const correction=teamId===Number(DEFAULT_TEAM_ID)?await nextFactor(bootstrap.events.filter(e=>e.id<fromEvent),new Map(bootstrap.elements.map(e=>[e.id,e.element_type]))).catch(()=>1):1;
+  const scored = experimentalRecentMinutes?dispersion.applied:dispersion.applied.map(p=>refine(p,fromEvent,
+    verified?recentMinutes?.players[String(p.element.id)]?.minutes??[]:[],lastSeasonTable,fixtures,correction)).sort((a,b)=>b.expectedPoints-a.expectedPoints);
 
   // As opiniões externas entram AQUI, sobre um modelo já formado. O
   // resultado do cruzamento é guardado para o ecrã: a contagem de
@@ -751,15 +757,25 @@ export default async function Home({
   const decisionHistory = teamId === Number(DEFAULT_TEAM_ID)
     ? await getDecisionHistory()
     : { configured: false, rows: [], totalDiff: 0, settled: 0 };
+
+  const wc=baseline.scenarios.find(x=>x.chip==="wildcard")?.plan;
+  if(baseline.wildcard&&wc&&!wcSafe(fromEvent,wc.bankAfterM,baseline.wildcard.gain,wc.moves.length,baseline.hold?.squad.filter(x=>min(x)<35).length??0)){
+    baseline.wildcard.advise=false;
+    baseline.wildcard.text="Guarda o Wildcard. Compara primeiro a recuperação gradual, os minutos previstos e a verba por utilizar.";
+    const scenario=baseline.scenarios.find(x=>x.chip==="wildcard");
+    if(scenario){scenario.advised=false;scenario.verdict=baseline.wildcard.text}
+    if(baseline.recommended?.key==="wildcard")baseline.recommended=baseline.hold;
+  }
   const deferral=planDeferral(scored,squadState,baseline,transferPlanOpts);
   const original=baseline.recommended;
+  const pair=original?leaders(original.xi,Math.max(-1,Math.min(1,posture.beta)),elite?.event===lastPublishedEvent?elite.cap:{})[0]:undefined;
+  if(pair&&original){original.captain=pair.captain;original.viceCaptain=pair.vice}
   const eligible=standardView && upcomingEvent?.id===fromEvent && squadState.available &&
     original?.feasible && original.key!=="wildcard" && !getFplDataHealth().degraded;
-  const originalCaptain=original?chooseCaptainWithElite(original.xi,original.captain,elite,
-    captainOverrideMargin(backtest?.metrics.mae)).captain:undefined;
+  const originalCaptain=original?.captain;
   const originalVice=original?.viceCaptain?.element.id===originalCaptain?.element.id?original?.captain:original?.viceCaptain;
   const decision=eligible&&original&&baseline.hold&&upcomingEvent?await decideWeekly({
-    event:fromEvent,now:nowMs,deadline:upcomingEvent.deadline_time,plan:original,
+    state:squadState,odds:!!oddsMatches?.length,event:fromEvent,now:nowMs,deadline:upcomingEvent.deadline_time,plan:original,
     hold:baseline.hold,alternatives:[...baseline.plans,...(baseline.smallerPlans??[])],
     captain:originalCaptain,vice:originalVice,elite,rivals:publicSquads,news:externalResearch,
     history:decisionHistory,free:squadState.freeTransfers,deferral,pool:scored,previous:lastPublishedEvent
@@ -905,7 +921,7 @@ export default async function Home({
     captainOverrideMargin(backtest?.metrics.mae)
   );
   const captainDecision=selected?{...referenceCaptain,captain:selected.captain,reason:decision?.armband??referenceCaptain.reason}:referenceCaptain;
-  const decisionCaptain = captainDecision.captain;
+  const decisionCaptain = selected?.captain??original?.captain??captainDecision.captain;
   // O VICE PASSA A ESTAR NO CABEÇALHO, AO LADO DO CAPITÃO.
   //
   // É uma decisão que se toma na mesma altura, no mesmo ecrã da FPL, e que
@@ -955,7 +971,7 @@ export default async function Home({
     transferAdvice.recommended?.bench ?? bench,
     expectationsByTeamForDisplay,
     fromEvent,
-    5,
+    expiry(fromEvent)-fromEvent+1,
     decisionCaptain
   );
 
@@ -973,13 +989,13 @@ export default async function Home({
 
   // ---- v1.62: elite, calendário de chips, registo de decisões ---------
   const ownedScored = scored.filter((p) => ownedIdSet.has(p.element.id));
-  const chipCalendar = planChipCalendar({
+  const chipCalendar = fullCalendar({
     currentEvent: fromEvent,
     chips: squadState.chips,
     projections: chipProjections,
     wildcardAdvised: transferAdvice.wildcard?.advise ?? false,
     eliteGaps: eliteMissing.length,
-  });
+  },chipAdvice);
   const eliteLookup = (id: number) => (elite ? eliteOwn(elite, id) : null);
   const scenarioCandidates = squadState.available
     ? includeCandidates(scored, ownedIdSet, eliteLookup)
@@ -1176,6 +1192,7 @@ export default async function Home({
           </ActionHero>
           {teamId===Number(DEFAULT_TEAM_ID) && squadState.available && advisedPlan && <RecoveryPanel squads={publicSquads} xi={advisedPlan.xi} event={fromEvent} pool={scored} watched={[...ownedScored,...advisedPlan.squad]} now={nowMs}/>}
           {decision?.panel??(eligible?<p>IA temporariamente indisponível. O plano apresentado é o do modelo.</p>:null)}
+          {chipCalendar.applies&&<p className="mb-3 text-sm text-accent">{chipCalendar.slots.find(x=>x.event===fromEvent)?.label??"Guardar chips"} · {chipCalendar.note}</p>}
           {/* ═══ O ONZE. ═══
               A app dizia quem comprar e quem capitanear, e nunca dizia
               QUEM ALINHA. O plantel são quinze e jogam onze: escolher os
@@ -1481,6 +1498,7 @@ export default async function Home({
           <TierHeading label="Resultados" note="o que funcionou e o que melhorar" />
           {teamId===Number(DEFAULT_TEAM_ID) && <Suspense fallback={null}>
             <SeasonComparison events={bootstrap.events} history={decisionHistory}/>
+            <LongReview events={bootstrap.events} positions={new Map(bootstrap.elements.map(e=>[e.id,e.element_type]))}/>
             <WeeklyAudit events={bootstrap.events} positions={new Map(bootstrap.elements.map(e=>[e.id,e.element_type]))}/>
           </Suspense>}
           {wildcardEvidence && <WildcardEvidence {...wildcardEvidence} />}

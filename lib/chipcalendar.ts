@@ -163,3 +163,30 @@ export function planChipCalendar(input: {
         : `Os chips da primeira metade caducam no deadline da GW${deadlineEvent}: restam ${weeksLeft} jornadas e ${slots.length} chip${slots.length === 1 ? "" : "s"}. Este calendário é uma reserva de datas para não deixar chips caducar, não uma ordem para os jogar: reavaliar valor, calendário e notícias antes de cada deadline.`,
   };
 }
+
+
+import {expiry,schedule} from "./strategy26";
+import type {ChipAdvice} from "./chipplan";
+export function fullCalendar(input:Parameters<typeof planChipCalendar>[0],advice:ChipAdvice[]){
+ const g=input.currentEvent,end=expiry(g),weeksLeft=end-g+1;
+ const names=(Object.keys(LABEL) as CalendarSlot["chip"][]).filter(k=>input.chips.some(c=>c.name===k&&c.remaining>0&&!c.usedAtEvents.some(e=>e<=g&&expiry(e)===end)));
+ const active=advice.filter(a=>names.includes(a.chip)&&a.verdict!=="indisponível");
+ const best=active.filter(a=>a.valueNow>0).sort((a,b)=>(b.valueNow-b.bestLaterValue)-(a.valueNow-a.bestLaterValue))[0];
+ const tight=names.length>=weeksLeft;
+ const today=input.wildcardAdvised&&names.includes("wildcard")?"wildcard":
+  active.find(a=>a.verdict==="jogar")?.chip??(tight?best?.chip:undefined);
+ for(const a of active){
+  if(a.chip===today&&a.verdict!=="jogar"){
+   a.verdict="jogar";a.reason="Se esperares, pelo menos um chip ficará sem jornada disponível. Esta opção tem o melhor saldo atual face ao adiamento.";
+  }else if(a.chip!==today&&a.verdict==="jogar"){a.verdict="esperar";a.reason="Só podes usar um chip por jornada."}
+ }
+ const slots:CalendarSlot[]=[];
+ if(today)slots.push({chip:today,label:LABEL[today],event:g,why:"Prioridade desta jornada. Confirma a disponibilidade dos jogadores."});
+ const later=schedule(g,names.filter(x=>x!==today),input.projections.filter(x=>x.event>g));
+ for(const item of later){
+  const chip=item.chip as CalendarSlot["chip"];
+  slots.push({chip,label:LABEL[chip],event:item.event,why:chip==="wildcard"?"Reserva provisória. Exige vantagem demonstrável sobre as trocas livres.":chip==="freehit"?"Janela para ausências ou jogos em falta. Rever quando houver alterações.":"Estimativa de "+item.score+" pontos adicionais, sujeita a rotação e alterações do calendário."});
+ }
+ return {applies:names.length>0,deadlineEvent:end,weeksLeft,slots,
+ note:(names.length>slots.length?"Atenção, "+(names.length-slots.length)+" chip(s) sem data. ":"")+names.length+" chips disponíveis para "+weeksLeft+" jornadas até à J"+end+". Reavalia as reservas a cada prazo."};
+}

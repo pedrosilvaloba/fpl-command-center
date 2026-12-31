@@ -7,10 +7,13 @@ const normal=(s:string)=>s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036
 type Signal={name:string;status:string;source:string;url:string;at:string;context:string};
 export function extractPress(html:string,article:EditorialFinding,players:ScoredPlayer[]){
  const found:Signal[]=[];
+ const namesSeen=new Map<string,number>();
+ for(const p of players)for(const n of new Set([p.element.web_name,p.element.second_name].filter(Boolean).map(normal)))namesSeen.set(n,(namesSeen.get(n)??0)+1);
  const text=html.split(/<section[^>]*id=["']comments|<div[^>]*id=["']comments/i)[0].replace(/<(script|style|nav)\b[^>]*>[\s\S]*?<\/\1>/gi,"");
  const paras=Array.from(text.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi),m=>clean(m[1])).filter(p=>p.length>28).slice(0,160);
  for(const p of players){
-   const names=[p.element.web_name,p.element.second_name].filter(Boolean).map(normal).filter(n=>n.length>=4);
+   const names=[p.element.web_name,p.element.second_name].filter(Boolean).map(normal).filter(n=>n.length>=4&&namesSeen.get(n)===1);
+   const full=normal([p.element.first_name,p.element.second_name].join(" "));if(full.length>7)names.push(full);
    const paragraphs=paras.map((sentence,index)=>({sentence,index})).sort((a,b)=>
      Number(/rotation|press conference|manager|said|explained/i.test(b.sentence))-Number(/rotation|press conference|manager|said|explained/i.test(a.sentence)));
    for(const {sentence,index} of paragraphs){
@@ -28,7 +31,8 @@ export function extractPress(html:string,article:EditorialFinding,players:Scored
 }
 async function read(article:EditorialFinding){
  const url=new URL(article.url);
- if(url.origin!=="https://www.fantasyfootballscout.co.uk"||!/^\/20\d\d\/\d\d\/\d\d\//.test(url.pathname))return "";
+ const origins=["https://www.fantasyfootballscout.co.uk","https://www.bbc.com","https://www.bbc.co.uk","https://www.theguardian.com","https://www.skysports.com","https://www.independent.co.uk"];
+ if(!origins.includes(url.origin)||url.username||url.password||!/^\/(20\d\d|sport|football|news)\//.test(url.pathname))return "";
  const request=(u:URL)=>fetch(u,{redirect:"manual",signal:AbortSignal.timeout(5000),cache:"no-store"});
  let r=await request(url);
  if(r.status>=300&&r.status<400&&r.headers.get("location")){
@@ -43,10 +47,10 @@ export async function press(articles:EditorialFinding[],players:ScoredPlayer[],n
  const db=getRedis();
  if(!db)return [];
  const relevant=articles.filter(a=>now-Date.parse(a.publishedAt)<72*3600000&&now>=Date.parse(a.publishedAt)&&
-  /team news|injur|press conference|fitness|fpl notes|live updates|early team/i.test(a.title)&&a.source==="Fantasy Football Scout")
-  .sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt)).slice(0,5);
+  /team news|injur|press conference|fitness|fpl notes|live updates|early team|champions league|europa league|fa cup|carabao|rotation|suspended|team update/i.test(a.title))
+  .sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt)).slice(0,9);
  const reports=await Promise.all(relevant.map(async a=>{
-   const key="fpl:press:v2:"+a.url;
+   const key="fpl:press:v3:"+a.url;
    try{
     const cached=await db.get<Signal[]>(key);
     if(cached)return cached;

@@ -44,7 +44,7 @@ export default async function ReplayResults(){
  const sum=(r:Row[],k:typeof keys[number])=>r.reduce((n,x)=>n+x[k]!.pts,0);
  const total=(r:Row[])=>r.reduce((n,x)=>n+x.real,0);
  return <section id="simulacao18" className="space-y-3 rounded-xl border border-border p-4 text-sm">
- <strong>Simulação retroativa · J1–18</strong>
+ <strong>Versão anterior · J1–18</strong>
  <p>{rows.filter(x=>x.ai).length}/18 escolhas da IA com o teu plantel · {rows.filter(x=>x.managed).length}/18 com gestão independente.</p>
  <p>J1–{closed.at(-1)?.g} · Tu {total(closed)} · Modelo com os teus 15 {sum(closed,"fixed")} · Modelo com gestão livre {sum(closed,"model")}</p>
  {(["ai","managed"] as const).map(k=>{

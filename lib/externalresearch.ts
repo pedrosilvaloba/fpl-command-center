@@ -10,12 +10,14 @@ import { getRedis } from "./kv";
  * and explicit failure reporting mean a partial response is not disguised
  * as a fully completed research pass.
  */
-export const EXTERNAL_RESEARCH_KEY = "fpl:external-research:v2";
+export const EXTERNAL_RESEARCH_KEY = "fpl:external-research:v3";
 const MAX_XML_CHARS = 380_000;
-const MAX_ARTICLES = 18;
+const MAX_ARTICLES = 30;
 const MAX_AGE_HOURS = 96;
 const UPDATE_AFTER_HOURS = 6;
 const FEEDS = [
+  {name:"Sky Sports",url:"https://www.skysports.com/rss/12040",domain:"skysports.com"},
+  {name:"The Independent",url:"https://www.independent.co.uk/sport/football/rss",domain:"independent.co.uk"},
   { name: "Fantasy Football Scout", url: "https://www.fantasyfootballscout.co.uk/feed/", domain: "fantasyfootballscout.co.uk" },
   { name: "BBC Football", url: "https://feeds.bbci.co.uk/sport/football/rss.xml", domain: "bbc.co.uk" },
   { name: "The Guardian Football", url: "https://www.theguardian.com/football/rss", domain: "theguardian.com" },

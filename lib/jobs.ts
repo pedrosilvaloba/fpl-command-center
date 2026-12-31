@@ -588,6 +588,7 @@ export async function runEliteJob(
     if (Date.now() > deadline) return;
     try {
       const p = await getEntryPicks(entry, current.id);
+      if(p.active_chip==="freehit"||p.picks.length!==15)return;
       picks.push({
         picks: p.picks.map((x) => x.element),
         captain: p.picks.find((x) => x.is_captain)?.element ?? null,
@@ -678,3 +679,4 @@ export async function runDecisionsJob(
     detail: { settled },
   };
 }
+

@@ -782,7 +782,7 @@ function buildMoves(
   return moves;
 }
 
-function makePlan(
+export function makePlan(
   key: PlanKey,
   label: string,
   squad: ScoredPlayer[],

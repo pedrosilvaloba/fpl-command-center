@@ -49,3 +49,27 @@ export const veteranReport=cache(async function veteranReport(event:number){
  await db.set(key,report,{ex:checked>=40?86400:3600});
  return report;
 });
+
+// Five rank bands, deterministic rotating sample. Never describe this as a census.
+export const topSample=cache(async function topSample(event:number){
+ const db=getRedis();if(!db||event<1||process.env.VERCEL_ENV!=="production")return null;
+ const key="top10ksample:26:"+event;
+ const cached=await db.get<ReturnType<typeof summariseElite>>(key);
+ if(cached)return cached;
+ if(!await db.set(key+":lock",1,{ex:180,nx:true}))return null;
+ const picks:ElitePick[]=[],seen=new Set<number>();
+ await Promise.all([0,1,2,3,4].map(async band=>{
+ const page=1+band*40+((event*7+band*3)%40);
+ const standings=await getLeagueStandings(314,page).catch(()=>null);
+ for(const x of (standings?.standings.results??[]).filter(x=>x.rank>=1&&x.rank<=10000).slice(0,5)){
+ if(seen.has(x.entry))continue;
+ seen.add(x.entry);
+ const w=await getEntryPicks(x.entry,event).catch(()=>null);
+ if(!w||w.active_chip==="freehit"||w.picks.length!==15)continue;
+ picks.push({picks:w.picks.map(x=>x.element),captain:w.picks.find(x=>x.is_captain)?.element??null});
+ }
+ }));
+ if(!picks.length)return null;
+ const data=summariseElite(event,picks);
+ await db.set(key,data,{ex:21600});return data;
+});

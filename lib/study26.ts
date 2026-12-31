@@ -13,7 +13,7 @@ type O=ReturnType<typeof core.option>;
 const tag=prefix+"strategy2:";
 export const studyKey=(g:number)=>tag+g;
 type Sum={n:number;expected:number;points:number};
-type Row={g:number;real:number;managed:ReturnType<typeof core.score>;model:ReturnType<typeof core.score>;fixed:ReturnType<typeof core.score>;ai:ReturnType<typeof core.score>;next:S;s:S;stats:Sum[];plans:number;slot:ReturnType<typeof schedule>;control:number;matches:number;changes:number[]};
+export type Row={g:number;real:number;managed:ReturnType<typeof core.score>;model:ReturnType<typeof core.score>;fixed:ReturnType<typeof core.score>;ai:ReturnType<typeof core.score>;next:S;s:S;stats:Sum[];plans:number;slot:ReturnType<typeof schedule>;control:number;matches:number;changes:number[]};
 function line(a:P[],style=0,force=0){
  const {xi,bench}=formation(a,style,force);
  const pair=leaders(xi,style===2?1:0)[0];

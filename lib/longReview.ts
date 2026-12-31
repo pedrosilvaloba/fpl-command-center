@@ -1,0 +1,57 @@
+import {getRedis} from "./kv";
+import {getEventLive} from "./fpl-client";
+import type {FplEvent} from "./types";
+import {simulateLineup,type SimulatedPlayer} from "./lineupsettlement";
+type Line=Omit<Parameters<typeof simulateLineup>[0],"players">;
+type Saved={event:number;at:number;hold:Line;agent:Line;moves:number[][];pred:number[][]};
+type Result={event:number;weeks:number;gain:number;trade:number;pred:number;points:number;minutesError:number;count:number};
+export async function review(events:FplEvent[],positions:Map<number,number>){
+ const db=getRedis();if(!db||!events.length)return [];
+ const keys=events.map(e=>"weekly:v4:"+e.deadline_time);
+ const records=await db.mget<(Saved|null)[]>(...keys);
+ const output:Result[]=[];
+ const cache=new Map<number,Map<number,SimulatedPlayer>>();
+ async function week(g:number){
+  const found=cache.get(g);if(found)return found;
+  const live=await getEventLive(g);
+  const a=new Map<number,SimulatedPlayer>();
+  for(const x of live.elements){
+   const pos=positions.get(x.id);
+   if(pos&&pos<=4&&Number.isFinite(x.stats.minutes)&&Number.isFinite(x.stats.total_points))
+    a.set(x.id,{id:x.id,minutes:x.stats.minutes,points:x.stats.total_points,position:pos as SimulatedPlayer["position"]});
+  }
+  cache.set(g,a);return a;
+ }
+ for(const [index,s] of records.entries()){
+  if(!s||s.event!==events[index].id||!(s.at<Date.parse(events[index].deadline_time)))continue;
+  for(const weeks of [1,3,5]){
+   const range=events.slice(index,index+weeks);
+   if(range.length!==weeks||!range.every(e=>e.finished))continue;
+   const key=keys[index]+":review:"+weeks;
+   const stored=await db.get<Result>(key);if(stored){output.push(stored);continue}
+   let gain=0,trade=0,ok=true,pred=0,points=0,minutesError=0,count=0;
+   for(const e of range){
+    const players=await week(e.id);
+    const score=(line:Line)=>simulateLineup({...line,players,hitCost:e.id===s.event?line.hitCost:0});
+    const a=score(s.agent),b=score(s.hold);
+    if(!a.reliable||!b.reliable){ok=false;break}
+    gain+=a.points-b.points;
+    for(const [out,inc] of s.moves)trade+=players.get(inc)!.points-players.get(out)!.points;
+    if(e.id===s.event)for(const [id,,estimate,mins] of s.pred){
+     const x=players.get(id);if(!x)continue;
+     count++;points+=x.points;pred+=estimate;minutesError+=Math.abs(x.minutes-mins);
+    }
+   }
+   if(!ok)continue;
+   const row={event:s.event,weeks,gain,trade:trade-(s.agent.hitCost??0),pred,points,minutesError,count};
+   await db.set(key,row,{ex:31536000});output.push(row);
+  }
+ }
+ return output;
+}
+export async function nextFactor(events:FplEvent[],positions:Map<number,number>){
+ const rows=(await review(events,positions)).filter(r=>r.weeks===1).slice(-8);
+ if(rows.length<4)return 1;
+ const actual=rows.reduce((n,r)=>n+r.points,0),expected=rows.reduce((n,r)=>n+r.pred,0);
+ return Math.max(.94,Math.min(1.06,(actual+500)/(expected+500)));
+}
