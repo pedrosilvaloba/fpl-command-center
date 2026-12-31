@@ -17,7 +17,7 @@ type Score=ReturnType<typeof core.score>;
 type Result={g:number;test:number;real:number;points:Score[];state:S;tokens:number;minutes:number;estimated:number;calls:number};
 const tag="isolated26:1:";
 const key=(g:number,test:number,ai:boolean)=>tag+Number(ai)+":"+test+":"+g;
-export const names=["Modelo","Futebol","Minutos","Elite","Estratégia e chips","Auditoria","Combinado","Equipa real"];
+export const names=["Modelo","Futebol","Notícias e minutos","Elite","Estratégia e chips","Auditoria","Combinado","Equipa real"];
 function menu(c:C,s:S,g:number,strategy:boolean){
  const b=t.choose(c,s,g);
  if(!strategy||g===1||!s.free||b.choices.every(x=>x.chip))return b;
@@ -176,8 +176,12 @@ export async function results(ai:boolean){
  const rows=await Promise.all([1,2,3,4,5,6,7].map(test=>db.mget<(Result|null)[]>(...rounds.map(g=>key(g,!ai&&test===4?1:test,test!==1&&ai)))));
  if(!ai)rows[3]=rows[3].map(x=>x?{...x,test:4}:null);
  const group=rows.map(a=>a.filter((x):x is Result=>!!x));
+ type D={sources?:[string,number][];evidence?:number[];sample?:number};
+ const reports=ai?await db.mget<(D|null)[]>(...rounds.map(g=>key(g,3,true)+":decision")):[];
+ const samples=ai?await db.mget<(D|null)[]>(...rounds.map(g=>key(g,7,true)+":decision")):[];
+ const trace=reports.map((x,j)=>({g:j+1,source:x?.sources??[],mentions:x?.evidence?.reduce((a,b)=>a+b,0)??0,n:samples[j]?.sample??0}));
  const verified=await verify(group,ai).catch(()=>0);
  const last=group.flat().filter(x=>x.g===18);
  const closed=last.length?await refresh18(last,last.flatMap(x=>x.points)).catch(()=>false):false;
- return {verified,closed,group:group.map(a=>a.map(x=>({g:x.g,test:x.test,real:x.real,scores:x.points.map(y=>y.pts),chips:x.points.map(y=>y.chip),captains:x.points.map(y=>y.cap),moves:x.points.map(y=>y.buy.length>5?y.buy.length+" entradas":y.sell.join(", ")+" → "+y.buy.join(", ")),hits:x.points.map(y=>y.hit),calls:x.calls,tokens:x.tokens,minutes:x.minutes,estimated:x.estimated})))};
+ return {trace,verified,closed,group:group.map(a=>a.map(x=>({g:x.g,test:x.test,real:x.real,scores:x.points.map(y=>y.pts),chips:x.points.map(y=>y.chip),captains:x.points.map(y=>y.cap),moves:x.points.map(y=>y.buy.length>5?y.buy.length+" entradas":y.sell.join(", ")+" → "+y.buy.join(", ")),hits:x.points.map(y=>y.hit),calls:x.calls,tokens:x.tokens,minutes:x.minutes,estimated:x.estimated})))};
 }
