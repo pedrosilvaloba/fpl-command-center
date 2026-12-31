@@ -5103,6 +5103,10 @@ function testEveryScheduleInTheConfigIsHandled() {
     fs.readFileSync(path.join(here, "..", "vercel.json"), "utf8")
   ) as { crons?: { path: string; schedule: string }[] };
   for (const cron of config.crons ?? []) {
+    if(cron.path==="/api/cron/scout"){
+      check("janela diária de scouting",/^0 (8|10|12|14|16|18|20) [*] [*] [*]$/.test(cron.schedule));
+      continue;
+    }
     const plan = planFromRequest(cron.schedule, null);
     check(
       `o horário ${cron.schedule} corre exatamente uma tarefa`,
@@ -5112,7 +5116,7 @@ function testEveryScheduleInTheConfigIsHandled() {
   }
   // E o conjunto dos horários tem de cobrir as duas tarefas, senão uma delas
   // nunca correria sozinha.
-  const covered = (config.crons ?? []).map((c) => planFromRequest(c.schedule, null));
+  const covered = (config.crons ?? []).filter(c=>c.path==="/api/cron/refresh").map((c) => planFromRequest(c.schedule, null));
   check("algum horário corre o backtest", covered.some((p) => p.backtest));
   check("algum horário corre a calibração", covered.some((p) => p.calibration));
 }
@@ -5214,11 +5218,10 @@ function testTheScheduleIsRealAndPointsAtARealRoute() {
   };
   const crons = config.crons ?? [];
   check("há pelo menos uma tarefa agendada", crons.length > 0);
-  // O plano Hobby aceita no máximo 2 cron jobs. Passar disso é o mesmo tipo
-  // de erro que o maxDuration = 800: a configuração é rejeitada e o deploy
-  // parece bem até não estar.
-  check("no máximo 2 crons (limite do plano Hobby)", crons.length <= 2, `${crons.length}`);
-
+  // https://vercel.com/docs/schedules/cron-jobs/usage-and-pricing
+  check("máximo de 100 tarefas diárias",crons.length<=100);
+  check("sem tarefas duplicadas",new Set(crons.map(c=>c.path+c.schedule)).size===crons.length);
+  check("duas tarefas de atualização",crons.filter(c=>c.path==="/api/cron/refresh").length===2);
   for (const cron of crons) {
     // Uma rota agendada que não existe falha silenciosamente com 404 todos
     // os dias — outra vez o mesmo padrão de avaria invisível.

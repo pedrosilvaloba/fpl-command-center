@@ -181,3 +181,5 @@ export async function runThird(g:number){
  await db.set(thirdKey(g),result,{nx:true,ex:31536000});
  return result;
 }
+
+export const experimentTools={line,choose,squad,describe,apply,permanentBefore};
