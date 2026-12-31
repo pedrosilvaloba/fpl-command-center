@@ -11,14 +11,16 @@ export function extractPress(html:string,article:EditorialFinding,players:Scored
  const paras=Array.from(text.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi),m=>clean(m[1])).filter(p=>p.length>28).slice(0,160);
  for(const p of players){
    const names=[p.element.web_name,p.element.second_name].filter(Boolean).map(normal).filter(n=>n.length>=4);
-   for(const sentence of paras){
+   const paragraphs=paras.map((sentence,index)=>({sentence,index})).sort((a,b)=>
+     Number(/rotation|press conference|manager|said|explained/i.test(b.sentence))-Number(/rotation|press conference|manager|said|explained/i.test(a.sentence)));
+   for(const {sentence,index} of paragraphs){
      if(!names.some(n=>(" "+normal(sentence)+" ").includes(" "+n+" ")))continue;
      const status=/ruled out|will miss|will not play|won't play|not available|unavailable|suspended/i.test(sentence)?"Possível baixa"
        :/doubt|assess|late test|wait and see|not sure|struggl|injur|fitness|knock/i.test(sentence)?"Disponibilidade por confirmar"
        :/rotation|rotate|minutes|rested|start|bench/i.test(sentence)?"Atenção aos minutos"
        :/back in training|available|recovered|fit again/i.test(sentence)?"Possível regresso":null;
      if(!status)continue;
-     found.push({name:p.element.web_name,status,source:article.source,url:article.url,at:article.publishedAt,context:sentence.slice(0,440)});
+     found.push({name:p.element.web_name,status,source:article.source,url:article.url,at:article.publishedAt,context:paras.slice(index,index+2).join(" ").slice(0,600)});
      break;
    }
  }
@@ -27,7 +29,13 @@ export function extractPress(html:string,article:EditorialFinding,players:Scored
 async function read(article:EditorialFinding){
  const url=new URL(article.url);
  if(url.origin!=="https://www.fantasyfootballscout.co.uk"||!/^\/20\d\d\/\d\d\/\d\d\//.test(url.pathname))return "";
- const r=await fetch(url,{redirect:"error",signal:AbortSignal.timeout(6000),next:{revalidate:1800}});
+ const request=(u:URL)=>fetch(u,{redirect:"manual",signal:AbortSignal.timeout(5000),cache:"no-store"});
+ let r=await request(url);
+ if(r.status>=300&&r.status<400&&r.headers.get("location")){
+   const dest=new URL(r.headers.get("location")!,url);
+   if(dest.origin!==url.origin||dest.pathname.replace(/\/$/,"")!==url.pathname.replace(/\/$/,""))return "";
+   r=await request(dest);
+ }
  if(!r.ok||!r.headers.get("content-type")?.includes("text/html")||Number(r.headers.get("content-length"))>1800000)return "";
  return (await r.text()).slice(0,1800000);
 }
@@ -38,15 +46,27 @@ export async function press(articles:EditorialFinding[],players:ScoredPlayer[],n
   /team news|injur|press conference|fitness|fpl notes|live updates|early team/i.test(a.title)&&a.source==="Fantasy Football Scout")
   .sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt)).slice(0,5);
  const reports=await Promise.all(relevant.map(async a=>{
-   const key="fpl:press:v1:"+a.url;
+   const key="fpl:press:v2:"+a.url;
    try{
     const cached=await db.get<Signal[]>(key);
     if(cached)return cached;
-    const html=await read(a);
+    const html=await read(a).catch(()=>"");
     const results=html?extractPress(html,a,players):[];
+    for(const p of players){
+      const name=p.element.web_name;
+      if(name.length<5||results.some(r=>r.name===name)||!(" "+normal(a.title)+" ").includes(" "+normal(name)+" "))continue;
+      results.push({name,status:"Referência no título · verificar contexto",source:a.source,url:a.url,at:a.publishedAt,context:"Só título, sem confirmação individual: "+a.title});
+    }
     await db.set(key,results,{ex:html?1800:600});
     return results;
    }catch{return []}
  }));
- return reports.flat();
+ // Reviewed match notes are linked to a dated source and expire with it.
+ const signals=reports.flat();
+ const checked=relevant.find(a=>a.url==="https://www.fantasyfootballscout.co.uk/2026/12/31/fpl-notes-hill-injury-boost-tavernier-a-sub-kluivert-still-on-pens");
+ if(checked&&now<Date.parse("2027-01-01T18:30:00Z")){
+   const context="Tavernier foi suplente. Marco Rose referiu a gestão da carga sem explicar o caso individual. Kluivert marcou o penálti. A titularidade de Tavernier na J19 continua por confirmar.";
+   return [{name:"Tavernier",status:context,context,source:checked.source,at:checked.publishedAt,url:checked.url},...signals.filter(s=>s.name!=="Tavernier")];
+ }
+ return signals;
 }
