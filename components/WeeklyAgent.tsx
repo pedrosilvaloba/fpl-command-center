@@ -161,6 +161,9 @@ export default async function decideWeekly(i:Input){
   const selected=choices.find(c=>c.id===answer?.choice);
   const plan=selected?.plan??base;
   const captain=selected?.captain??i.captain, vice=selected?.vice??i.vice;
+  const armband=selected?[selected.captain,selected.vice].map((p,n)=>
+    (n?"Vice":"Capitão")+" · "+name(p)+" · "+p.expectedPointsNext.toFixed(1).replace(".",",")+" pts previstos"
+  ).join(" | "):undefined;
   const cap=players.find(p=>p.nome===name(captain));
   const gain=round(plan.xiNextPoints-hold.xiNextPoints-plan.hitCost);
   const links=articles.filter(a=>[...candidates.flatMap(p=>p.squad),...base.squad,...hold.squad].some(p=>{
@@ -185,7 +188,7 @@ export default async function decideWeekly(i:Input){
         </p>)}
         {adiar&&<p className="text-xs">Hipótese para a próxima jornada · {adiar.hipotese.join(", ")} · preços e projeções de hoje</p>}
       </details>
-      <p><b>Capitão · </b>{answer.armband}</p>
+      <p><b>{armband}</b></p>
       <p><b>Rivais · </b>{answer.risk}</p>
       <p><b>Antes do fecho · </b>{answer.check}</p>
       {answer.refs.map(n=><a key={n} className="block text-xs text-accent underline" href={articles[n-1].url} target="_blank" rel="noopener noreferrer">{articles[n-1].source} · {articles[n-1].title}</a>)}
@@ -214,6 +217,6 @@ export default async function decideWeekly(i:Input){
       {players.map(p=><div key={p.nome} className="border-t border-border py-2 text-xs">{p.nome} · {p.xp} xP · {p.min??"—"} min previstos · saldo {p.saldo} · onze da liga {p.onzeLiga}/{rivals.length} · elite {p.elitePct??"—"}%{p.aviso?" · FPL · "+p.aviso:""}</div>)}
     </details>
   </section>;
-  return {panel,selected,reason:answer?.reason,armband:answer?.armband};
+  return {panel,selected,reason:answer?.reason,armband};
  }catch{return null}
 }
