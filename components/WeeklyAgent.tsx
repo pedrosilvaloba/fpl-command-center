@@ -237,6 +237,9 @@ export default async function decideWeekly(i:Input){
   const match=pressure(plan);
   const chosenPath=routes.describe(plan).ponte;
   const auditResult=audit(plan,selected?neutral:hold);
+  const disputes=plan.moves.filter(m=>view.get(id(m.in))?.conflict||view.get(id(m.out))?.conflict);
+  const priority=new Set([...plan.moves.flatMap(m=>[id(m.in),id(m.out)]),...plan.xi.map(id)]);
+  const coverage=players.filter(p=>priority.has(p.id)&&p.titularidade?.signals.length).length;
   const panel=<section className="my-4 space-y-3 rounded-xl border border-accent/40 bg-surface-2 p-4 text-sm leading-relaxed">
     <div className="flex flex-wrap justify-between gap-2 text-xs text-text-muted">
       <strong className="text-accent">{selected?"DECISÃO IA":"MODELO"} · J{i.event}</strong>
@@ -245,8 +248,9 @@ export default async function decideWeekly(i:Input){
     <p className="font-semibold">{plan.key==="wildcard"?"Wildcard · ":""}{plan.moves.map(m=>m.out.element.web_name+" → "+m.in.element.web_name).join(" · ")||"Manter o plantel"} · C {name(captain)}</p>
     {selected&&chosenPath&&<p>J{i.event+1} · {chosenPath.next} · saldo previsto £{chosenPath.cash} M a preços de hoje.</p>}
     {selected&&plan.moves.length>0&&auditResult.fragil&&<p>Margem frágil · se os reforços renderem menos 20% e quem sai recuperar minutos, o ganho em cinco jornadas pode cair para {auditResult.conjunto} pts.</p>}
+    {disputes.length>0&&<p>Antes de trocar, confirma os minutos de {disputes.flatMap(m=>[m.in,m.out]).filter(p=>view.get(id(p))?.conflict).map(name).join(", ")}. As fontes discordam.</p>}
     <details className="text-xs"><summary className="cursor-pointer">Titularidade · {votes.length} onzes validados · {players.filter(p=>p.titularidade?.conflict).length} divergências</summary>
-      <p>Estimativas aproximadas, até 99% antes da confirmação oficial. Só comparamos previsões completas para o adversário desta jornada. Sem previsão não significa suplente.</p>
+      <p>Projeções externas para {coverage} de {priority.size} jogadores do onze e das trocas. Estimativas aproximadas, até 99% antes da confirmação oficial. Só comparamos previsões completas para o adversário desta jornada. Sem previsão não significa suplente.</p>
       {players.filter(p=>ownIds.has(p.id)||plan.squad.some(x=>id(x)===p.id)).map(p=><div key={p.id} className="py-2 border-b border-border"><b>{p.nome}</b> · {Math.min(99,Math.round(100*(p.titularidade?.start??0)))}% a titular · {p.titularidade?.minutes} min
         {p.titularidade?.signals.map(s=><a key={s.url} className="block underline" href={s.url}>{s.source} · {s.xi?"prevê titular":"fora do onze previsto"}</a>)}
         {!p.titularidade?.signals.length&&<p>Sem onze externo validado</p>}

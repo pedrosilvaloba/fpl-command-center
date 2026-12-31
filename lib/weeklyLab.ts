@@ -32,7 +32,7 @@ export function explore(c:Context,plans:Plan[],bonus:(p:P)=>number){
  for(const p of [...new Set([...plans,...extra])]){
  for(const style of [0,1,2]){
  const plan=style===0?p:variant(p,style);
- const key=plan.xi.map(id).sort().join(",")+"|"+plan.bench.map(id).join(",");
+ const key=plan.key+"|"+plan.xi.map(id).sort().join(",")+"|"+plan.bench.map(id).join(",");
  if(seen.has(key)||plan.xi.length!==11||plan.bench.length!==4)continue;
  seen.add(key);
  for(const pair of leaders(plan.xi,c.tilt,c.consensus)){

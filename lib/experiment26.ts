@@ -142,7 +142,7 @@ async function verify(group:Result[][],ai:boolean){
  const db=getRedis()!;
  const n=group.flat().length*3;
  if(!n||!group.every(a=>a.length===18||!a.length))return 0;
- const k=tag+"proof:"+Number(ai)+":"+group.map(a=>a[0]?.test??0).join(".");
+ const k=tag+"proof:final:"+Number(ai)+":"+group.map(a=>a[0]?.test??0).join(".");
  if(await db.get<number>(k)===n)return n;
  const {b,weeks}=await source();
  const positions=new Map(b.elements.map(x=>[x.id,x.element_type]));

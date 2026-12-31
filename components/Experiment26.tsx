@@ -60,7 +60,8 @@ export default async function Experiment26(){
  const ready=!!ai?.group.slice(1).some(x=>x.length===18);
  return <section className="space-y-2 border border-border rounded-xl p-4" id="laboratorio">
  <h2 className="font-bold text-lg">Contributo de cada módulo</h2>
- <p className="text-xs">J1–18 · 2026/27 · Uma execução por variante com três formatos no mesmo pedido. As previsões foram reconstruídas. Resultados exploratórios, sem garantia de repetição.</p>
+ {ready&&ai&&<p className="text-xs">Chamadas à API · {ai.group.flat().reduce((s,x)=>s+x.calls,0)} · {ai.group.flat().reduce((s,x)=>s+x.tokens,0).toLocaleString("pt-PT")} tokens</p>}
+ <p className="text-xs">J1–18 · 2026/27 · Uma execução por variante com três formatos no mesmo pedido. Na J1, A e C começam iguais. As previsões foram reconstruídas. Resultados exploratórios, sem garantia de repetição.</p>
  {ready&&ai?<><Table study={ai} ai/><Effect rules={rules} ai={ai}/><details><summary>Controlo sem IA</summary><Table study={rules} ai={false}/></details></>:<Table study={rules} ai={false}/>}
  </section>
 }
