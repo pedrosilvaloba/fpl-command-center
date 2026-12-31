@@ -1,3 +1,6 @@
+import {Suspense} from "react";
+import WeeklyAgent from "@/components/WeeklyAgent";
+import {oneChip} from "@/lib/weeklyPolicy";
 import {
   getBootstrap,
   getFixtures,
@@ -634,12 +637,14 @@ export default async function Home({
     );
   }
 
+  let publicSquads: Awaited<ReturnType<typeof fetchRivalSquads>> = [];
   if (lastPublishedEvent >= 1 && leagueStandingsRaw) {
     const squads = await fetchRivalSquads(
       leagueStandingsRaw.results,
       lastPublishedEvent,
       myTeamIdNum
     );
+    publicSquads = squads;
     outlook = simulateLeague(squads, scored, {
       currentEvent: fromEvent,
       squadsFromEvent: lastPublishedEvent,
@@ -934,7 +939,7 @@ export default async function Home({
     decisionCaptain
   );
 
-  const chipAdvice = planChips({
+  const chipAdvice = oneChip(planChips({
     currentEvent: fromEvent,
     chips: squadState.chips,
     xi: transferAdvice.recommended?.xi ?? starters,
@@ -943,7 +948,7 @@ export default async function Home({
     calendar,
     leagueChips: leagueChipState.available ? leagueChipState.summaries : undefined,
     projections: chipProjections,
-  });
+  }), fromEvent, transferAdvice.recommended?.key==="wildcard");
   const xiExpected = starters.reduce((s, p) => s + p.expectedPointsNext, 0);
 
   // ---- v1.62: elite, calendário de chips, registo de decisões ---------
@@ -981,12 +986,8 @@ export default async function Home({
   // O conselho desta jornada fica registado até ao deadline (lib/decisions.ts).
   const advisedPlan = transferAdvice.recommended;
   const shadowPlan = selectShadowTransferPlan(transferAdvice.plans);
-  const advisedChip =
-    chipAdvice.find((c) => c.verdict === "jogar")?.chip ??
-    transferAdvice.scenarios.find(
-      (s) => s.advised && (s.chip === "wildcard" || s.chip === "freehit")
-    )?.chip ??
-    null;
+  const advisedChip = advisedPlan?.key==="wildcard" ? "wildcard" :
+    chipAdvice.find(c=>c.verdict==="jogar")?.chip ?? null;
   if (upcomingEvent && mayCaptureBenchmarks && !experimentalRecentMinutes && squadState.available && teamId === Number(DEFAULT_TEAM_ID)) {
     await recordAdvice(
       {
@@ -1153,6 +1154,15 @@ export default async function Home({
               </div>
             )}
           </ActionHero>
+          {teamId===Number(DEFAULT_TEAM_ID) && upcomingEvent?.id===fromEvent &&
+            advisedPlan?.feasible && transferAdvice.hold && squadState.available &&
+            !keepIds.length && !includeIds.length && !sp.perfil && !getFplDataHealth().degraded &&
+            <Suspense fallback={<p className="my-3 text-sm">A comparar o plano com os rivais e as notícias…</p>}>
+              <WeeklyAgent event={fromEvent} deadline={upcomingEvent.deadline_time} now={nowMs}
+                plan={advisedPlan} hold={transferAdvice.hold} captain={decisionCaptain} vice={decisionVice}
+                elite={elite} rivals={publicSquads} news={externalResearch} history={decisionHistory}
+                free={squadState.freeTransfers} chip={advisedChip} pool={scored} previous={lastPublishedEvent}/>
+            </Suspense>}
           {/* ═══ O ONZE. ═══
               A app dizia quem comprar e quem capitanear, e nunca dizia
               QUEM ALINHA. O plantel são quinze e jogam onze: escolher os
@@ -2345,3 +2355,4 @@ export default async function Home({
     </div>
   );
 }
+

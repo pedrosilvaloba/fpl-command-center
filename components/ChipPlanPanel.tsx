@@ -51,7 +51,7 @@ export default function ChipPlanPanel({
             <div className="mb-1 flex items-baseline justify-between gap-2">
               <span className="font-display text-sm font-bold text-text">{a.label}</span>
               <span className="rounded-full border border-current px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide">
-                {VERDICT_LABEL[a.verdict]}
+                {a.verdict==="esperar" && a.bestLaterValue===0?"não jogar":VERDICT_LABEL[a.verdict]}
               </span>
             </div>
             {a.verdict !== "indisponível" && (
@@ -181,3 +181,4 @@ export default function ChipPlanPanel({
     </div>
   );
 }
+
