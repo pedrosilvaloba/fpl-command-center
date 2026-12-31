@@ -1,3 +1,4 @@
+import {previousElite} from "./cohort26";
 import {getRedis} from "./kv";
 import {replayCore as core,resultKey,type Outcome} from "./replay";
 import {thirdKey,type Row,experimentTools as t} from "./third";
@@ -85,17 +86,18 @@ function prepare(f:Frame,g:number,test:number,s:S){
 }
 export async function run(g:number,test:number,ai:boolean,f:Frame){
  const db=getRedis()!;
- if(!rounds.includes(g)||![1,2,3,5,6,7].includes(test)||test===1&&ai)throw Error("variant");
+ if(!rounds.includes(g)||![1,2,3,4,5,6,7].includes(test)||test===1&&ai)throw Error("variant");
  const k=key(g,test,ai);
  const saved=await db.get<Result>(k);if(saved)return saved;
  const before=g===1?null:await db.get<Result>(key(g-1,test,ai));
  if(g>1&&!before)throw Error("falta J"+(g-1));
  const s=before?.state??core.initial;
- if(ai&&test===3&&!f.frozen.size){
+ if(test===4||ai&&test===3&&!f.frozen.size){
+ if(test===4&&(!ai||g===1)||test===3){
  const control=await db.get<Result>(key(g,1,false));
- if(!control||g>=8)throw Error("falta controlo");
+ if(!control||test===3&&g>=8)throw Error("falta controlo");
  const carry={...control,test};await db.set(k,carry,{ex:31536000,nx:true});return carry;
- }
+ }}
  const {c,a,b,reset,defaults,describe}=prepare(f,g,test,s);
  let A=a,B=defaults(b),C=g===1?a:defaults(reset),tokens=0,calls=0;
  if(ai){
@@ -103,11 +105,14 @@ export async function run(g:number,test:number,ai:boolean,f:Frame){
  const mandate:Record<number,string>={
  2:"Evaluate finishing vs creation xG and xA per 90, role shifts and teammates, shrink small samples. Only depart from plan 0 for football evidence.",
  3:"Consider only minutes uncertainty, previous match load, rotation, likely starters and competition for minutes. Do not invent press or news.",
+ 4:"Use only previous-week ownership and captaincy from proven managers in prior seasons. Never blindly copy a small sample. Deviate from plan 0 only for credible elite evidence.",
  5:"Prioritise the best rolling squad. Consider financing a premium over two weeks, rolling transfers, wildcard now vs gradual rebuild and opportunity costs of expiring chips.",
  6:"Audit plan 0. Seek the strongest counterargument and only deviate to a more robust choice. Stress fields: 20% acquisition downside, outgoing recovery, net 5-week margin under both. Stress not comparable across chips.",
- 7:"Integrate finishing, creation, minutes, rotation, 1 and 5-week planning, gradual upgrades vs wildcard, saving for a premium and chip expiry. Audit every choice against downside stress [20% acquisition loss, outgoing recovery, net 5wk under both excluding chip]. Do not assume missing press or manager data."};
+ 7:"Integrate finishing, creation, minutes, rotation, 1 and 5-week planning, gradual upgrades vs wildcard, saving for a premium and chip expiry. Audit every choice against downside stress [20% acquisition loss, outgoing recovery, net 5wk under both excluding chip]. Consider previous-week cohort. Do not assume missing press or manager data."};
  const prompt="Independent FPL replay, data only before deadline. "+mandate[test]+" Plan 0 is mathematical reference. Never use outside knowledge. C resets to permanent squad before transfers each week. B is independent rolling management with one chip set until GW19. A fixed squad and fixed chip. Never transfer information between tasks. Optimise XI, captain and first reserve. No real outcomes. Players: ID, position 1 GK to 4 FWD, next xP, xP5, minutes, form, price, armband score, multi goal risk, haul risk, fixtures, optional profile and trend. Recent: ID, frozen minutes or null, prior minutes. Plans: index, chip, hit, free next, bank tenths, XI, bench, captain, vice, next xP and 5 week xP net of hits excluding chips and captain. Style 0 default, 1 safety, 2 upside. Captain, start, first: valid player ID or 0 to use optimiser. Do not force a starter unless strong evidence. Choose independently.";
- const payload={week:g,C:describe(reset),Cfree:f.entry.state.free,Cused:f.entry.state.used,B:describe(b),Bfree:s.free,Bused:s.used,A:describe({choices:[a],slot:[],hold:a})};
+ const elite=(test===4||test===7)?await previousElite(g):null;
+ const cohort=elite?{previousWeek:elite.event,n:elite.managers,ownershipPct:elite.own,captainPct:elite.cap}:null;
+ const payload={cohort,week:g,C:describe(reset),Cfree:f.entry.state.free,Cused:f.entry.state.used,B:describe(b),Bfree:s.free,Bused:s.used,A:describe({choices:[a],slot:[],hold:a})};
  const field=(n:number)=>({type:"object",additionalProperties:false,required:["plan","captain","style","start","first"],properties:{plan:{type:"integer",enum:Array.from({length:n},(_,i)=>i)},style:{type:"integer",enum:[0,1,2]},captain:{type:"integer"},start:{type:"integer"},first:{type:"integer"}}});
 
  if(!await db.set(k+":lock",1,{nx:true,ex:125}))throw Error("busy");
@@ -164,7 +169,8 @@ async function verify(group:Result[][],ai:boolean){
 }
 export async function results(ai:boolean){
  const db=getRedis();if(!db)return null;
- const rows=await Promise.all([1,2,3,5,6,7].map(test=>db.mget<(Result|null)[]>(...rounds.map(g=>key(g,test,test!==1&&ai)))));
+ const rows=await Promise.all([1,2,3,4,5,6,7].map(test=>db.mget<(Result|null)[]>(...rounds.map(g=>key(g,!ai&&test===4?1:test,test!==1&&ai)))));
+ if(!ai)rows[3]=rows[3].map(x=>x?{...x,test:4}:null);
  const group=rows.map(a=>a.filter((x):x is Result=>!!x));
  const verified=await verify(group,ai).catch(()=>0);
  const last=group.flat().filter(x=>x.g===18);

@@ -16,7 +16,7 @@ function Table({study,ai}:{study:Study;ai:boolean}){
  {[0,1,2].map(j=><td key={j}>{i===7&&base.length===18?real:rows.length!==18?"—":<>{total(rows,j)}{i>0&&<small className="block text-text-muted">{delta(total(rows,j)-total(base,j))}</small>}</>}</td>)}</tr>
  })}</tbody></table>
  <p className="my-2 text-xs">Variação face ao modelo. A mantém os teus 15 e o chip. B gere a época desde a J1. C reinicia a partir do plantel permanente em cada jornada. As decisões de C não formam uma época contínua.</p>
- <p className="text-xs">Minutos arquivados em {n}/18 jornadas. Sem projeção anterior ao prazo, mantém-se a estimativa de base. Faltam conferências e onzes externos históricos. Elite sem amostras datadas. O combinado exclui essas fontes.</p>
+ <p className="text-xs">Minutos arquivados em {n}/18 jornadas. Sem projeção anterior ao prazo, mantém-se a estimativa de base. Faltam conferências e onzes externos históricos. Elite usa as escolhas da jornada anterior de gestores com pelo menos duas épocas no top 100 mil das três anteriores. Sem IA, esse sinal não altera o modelo. Sem informação de época na J1.</p>
  <details className="mt-2 text-xs"><summary>Onde se ganharam e perderam pontos</summary>
  {study.group.slice(1).map(rows=>rows.length===18&&<div key={rows[0].test} className="my-3"><strong>{names[rows[0].test-1]}</strong>
  {[0,1,2].map(j=>{
