@@ -1,3 +1,4 @@
+import {cache} from "react";
 import {getEntryHistory,getEntryPicks,getLeagueStandings,getEntryTransfers} from "./fpl-client";
 import {getRedis} from "./kv";
 import {proven} from "./recovery";
@@ -5,7 +6,7 @@ import {summariseElite,type ElitePick} from "./elite";
 
 type Report={checked:number;qualified:number;exclusions:number;summary:ReturnType<typeof summariseElite>;buys:Record<string,number>;sales:Record<string,number>;histories:number};
 
-export async function veteranReport(event:number){
+export const veteranReport=cache(async function veteranReport(event:number){
  const db=getRedis();
  if(!db||event<1||process.env.VERCEL_ENV!=="production")return null;
  const key="fpl:consistent:26-27:"+event;
@@ -47,4 +48,4 @@ export async function veteranReport(event:number){
  const report={checked,qualified,exclusions,summary:summariseElite(event,picks),buys,sales,histories};
  await db.set(key,report,{ex:checked>=40?86400:3600});
  return report;
-}
+});
