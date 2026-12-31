@@ -18,6 +18,7 @@ export function extractPress(html:string,article:EditorialFinding,players:Scored
      Number(/rotation|press conference|manager|said|explained/i.test(b.sentence))-Number(/rotation|press conference|manager|said|explained/i.test(a.sentence)));
    for(const {sentence} of paragraphs){
      if(!names.some(n=>(" "+normal(sentence)+" ").includes(" "+n+" ")))continue;
+     if(/not ruled out|no injury|no longer suspended|not injured|not expected to miss/i.test(sentence))continue;
      const status=/ruled out|will miss|will not play|won't play|not available|unavailable|suspended/i.test(sentence)?"Possível baixa"
        :/doubt|assess|late test|wait and see|not sure|struggl|injur|fitness|knock/i.test(sentence)?"Disponibilidade por confirmar"
        :/rotation|rotate|minutes|rested|start|bench/i.test(sentence)?"Atenção aos minutos"
@@ -50,7 +51,7 @@ export async function press(articles:EditorialFinding[],players:ScoredPlayer[],n
   /team news|injur|press conference|fitness|fpl notes|live updates|early team|champions league|europa league|fa cup|carabao|rotation|suspended|team update/i.test(a.title))
   .sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt)).slice(0,9);
  const reports=await Promise.all(relevant.map(async a=>{
-   const key="fpl:press:v4:"+a.url;
+   const key="fpl:press:v5:"+a.url;
    try{
     const cached=await db.get<Signal[]>(key);
     if(cached)return cached;

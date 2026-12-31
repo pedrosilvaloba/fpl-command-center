@@ -28,7 +28,8 @@ async function Veterans({event,pool}:Props){
 async function Press({watched,pool,now}:Props){
  const news=await readExternalResearch();
  const names=new Set(watched.map(p=>p.element.web_name));
- const alerts=(await press(news?.findings??[],pool,now).catch(()=>[])).filter(a=>names.has(a.name)).slice(0,5);
+ const ids=new Set(watched.map(p=>p.element.id));
+ const alerts=(await press(news?.findings??[],pool,now).catch(()=>[])).filter(a=>("id" in a&&a.id?ids.has(a.id):names.has(a.name))&&!a.status.startsWith("Referência no título")).slice(0,5);
  return <div><b>Conferências e notícias · últimas 72 h</b>
  {alerts.length?alerts.map(a=><a key={a.name+a.url} className="block py-1 text-accent underline" href={a.url} target="_blank" rel="noopener noreferrer">{a.name} · {a.status} · {a.source} · {a.at.slice(8,10)}/{a.at.slice(5,7)}</a>):<p>Sem referências identificadas para o plantel nas fontes disponíveis. A ausência de notícias não confirma a titularidade.</p>}
  {alerts.length>0&&<p>Sinais por nome e contexto. Confirma a identidade e a declaração na fonte antes de decidir.</p>}</div>;

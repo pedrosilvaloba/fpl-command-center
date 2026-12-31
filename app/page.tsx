@@ -779,7 +779,7 @@ export default async function Home({
   const originalCaptain=original?.captain;
   const originalVice=original?.viceCaptain?.element.id===originalCaptain?.element.id?original?.captain:original?.viceCaptain;
   const decision=eligible&&original&&baseline.hold&&upcomingEvent?await decideWeekly({
-    expectations:expectationsByTeamForDisplay,state:squadState,odds:!!oddsMatches?.length,event:fromEvent,now:nowMs,deadline:upcomingEvent.deadline_time,plan:original,
+    freeHitGain:baseline.scenarios.find(x=>x.chip==="freehit"&&x.available)?.gainNext,expectations:expectationsByTeamForDisplay,state:squadState,odds:!!oddsMatches?.length,event:fromEvent,now:nowMs,deadline:upcomingEvent.deadline_time,plan:original,
     hold:baseline.hold,alternatives:[...baseline.plans,...(baseline.smallerPlans??[])],
     captain:originalCaptain,vice:originalVice,elite,rivals:publicSquads,news:externalResearch,
     history:decisionHistory,free:squadState.freeTransfers,deferral,pool:scored,previous:lastPublishedEvent
@@ -991,6 +991,19 @@ export default async function Home({
     leagueChips: leagueChipState.available ? leagueChipState.summaries : undefined,
     projections: chipProjections,
   }).map(x=>x.chip!=="freehit"?x:!allowFH?{...x,verdict:"indisponível" as const,valueNow:0,reason:"Sem Free Hit válido nesta jornada."}:{...x,valueNow:Math.max(0,fh?.gainNext??0),verdict:(fh?.gainNext??0)>0?x.verdict:"esperar" as const}), fromEvent, transferAdvice.recommended?.key==="wildcard");
+  if(selected&&transferAdvice.recommended?.key!=="wildcard"&&fromEvent<expiry(fromEvent)){
+    const recommendation=chipAdvice.find(x=>x.chip===decision?.chip&&x.verdict!=="indisponível");
+    const immediate=chipAdvice.find(x=>x.verdict==="jogar");
+    const margin=(x:typeof chipAdvice[number])=>x.valueNow-x.bestLaterValue;
+    if(recommendation&&recommendation.valueNow>0&&margin(recommendation)>=Math.max(-.5,immediate?margin(immediate)-.5:-.5)){
+      for(const entry of chipAdvice)if(entry.verdict!=="indisponível"){
+        entry.verdict=entry===recommendation?"jogar":"esperar";
+        entry.reason=entry===recommendation?"Proposta da IA dentro da margem de meio ponto face à melhor oportunidade estimada.":"Reserva para outra jornada.";
+      }
+    }else if(decision?.chip==="esperar"&&immediate&&margin(immediate)<.5){
+      immediate.verdict="esperar";immediate.reason="A IA prefere manter a flexibilidade com uma diferença inferior a meio ponto.";
+    }
+  }
   const xiExpected = starters.reduce((s, p) => s + p.expectedPointsNext, 0);
 
   // ---- v1.62: elite, calendário de chips, registo de decisões ---------
@@ -1066,7 +1079,7 @@ export default async function Home({
           .filter(p => Number.isFinite(p.expectedPointsNext))
           .slice().sort((a,b) => b.expectedPointsNext - a.expectedPointsNext ||
             a.element.id - b.element.id)[0]?.element.id ?? null,
-        predictedXi: advisedPlan?.xiNextPoints ?? xiExpected,
+        modelVersion:"weekly-6",predictedXi: advisedPlan?.xiNextPoints ?? xiExpected,
         teamId,
         holdBaseline: transferAdvice.hold
           ? {
@@ -2390,8 +2403,9 @@ export default async function Home({
         </Section>
 
         <Section id="sistema" title="Saúde do sistema">
+          <p className="mb-3 text-sm">Época passada · {lastSeasonTable.size?lastSeasonTable.size+" jogadores disponíveis em cache":"sem registos disponíveis"}</p>
           <AutomationPanel
-            jobs={jobHealth}
+            jobs={jobHealth.filter(j=>!lastSeasonTable.size||j.status!=="vazia"||!j.label.toLowerCase().includes("época passada"))}
             cronSecretConfigured={(process.env.CRON_SECRET ?? "").trim().length > 0}
           />
         </Section>

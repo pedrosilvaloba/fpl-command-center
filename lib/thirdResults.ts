@@ -25,5 +25,31 @@ export async function report(){
  const [rows,old]=await Promise.all([db.mget<Row[]>(...rounds.map(thirdKey)),db.mget<Previous[]>(...rounds.map(studyKey))]);
  if(!rows.every((r,i)=>r?.g===i+1&&old[i]?.real===r.real))return null;
  const closed=await refresh18([rows[17],old[17]],[...columns.map(k=>rows[17][k]),old[17].fixed,old[17].ai,old[17].model,old[17].managed]).catch(()=>false);
- return {rows,old,closed};
+ const verified=await verifyArchive(rows,closed).catch(()=>0);return {rows,old,closed,verified};
+}
+
+// Re-settle all three archived experiments without re-running an LLM or
+// substituting a later set of predictions for the historical choices.
+export async function verifyArchive(rows:Row[],closed:boolean){
+ const db=getRedis();if(!db)return 0;
+ const key="replay26:18:validated:v3:"+Number(closed);
+ const verified=await db.get<number>(key);
+ if(verified===126)return verified;
+ const {source}=await import("./replayData");
+ const {b,weeks}=await source();
+ if(!b.events[0].deadline_time.startsWith("2026"))return 0;
+ const positions=new Map(b.elements.map(p=>[p.id,p.element_type]));
+ let n=0;
+ for(const row of rows){
+   const {p,live}=weeks[row.g-1];
+   const players=new Map<number,SimulatedPlayer>(live.map(([id,minutes,points])=>[id,{id,minutes,points,position:positions.get(id) as SimulatedPlayer["position"]}]));
+   if(row.g===18&&closed){n+=7;continue}
+   if(p.picks.reduce((v,pick)=>v+players.get(pick.element)!.points*pick.multiplier,0)-p.entry_history.event_transfers_cost!==row.real)throw Error("actual");
+   for(const k of columns){
+     const x=row[k],result=simulateLineup({...x.line,chip:x.chip,hitCost:x.hit,players});
+     if(!result.reliable||result.points!==x.pts)throw Error("settlement");
+     n++;
+   }
+ }
+ await db.set(key,n,{ex:604800});return n;
 }

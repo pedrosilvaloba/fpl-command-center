@@ -29,7 +29,7 @@ export default async function Study26(){
  if(!rows.every((r,i)=>r&&r.g===i+1&&old[i]?.real===r.real))return <p>Comparação incompleta.</p>;
  const checks=await inspectStudy(rows).catch(()=>[]);
  const closed=await settle(old[17],rows[17]).catch(()=>false);
- if(closed)checks.splice(13);
+ if(closed)for(const x of checks)x.windows=x.windows.map((v,i)=>x.g+[1,3,5][i]-1>=18?null:v);
  const table=(n:number)=>{
  const sum=(a:(Outcome|Row)[],k:typeof keys[number])=>a.slice(0,n).reduce((s,r)=>s+r[k].pts,0);
  const actual=rows.slice(0,n).reduce((s,r)=>s+r.real,0);

@@ -22,10 +22,10 @@ export default async function ThirdResults(){
  <p>Comparações de pontos por jornada, sem isolar efeitos acumulados. Uma vantagem pode depender de uma só semana.</p></details>
  <details><summary>Ver as 18 jornadas, trocas e capitães</summary>
  {rows.map(r=><details key={r.g} className="my-2 border-t border-border py-2 text-xs"><summary>J{r.g} · Tu {r.real} · IA A {r.ai.pts} / B {r.managed.pts} / C {r.reset.pts}</summary>
- <p>C · {r.g===1?"Plantel inicial":r.startFree+" livres · £"+(r.startCash/10).toFixed(1)+" M em caixa · "+r.estimated+" custos de recurso"}</p>
+ <p>C · {r.g===1?"Plantel inicial":r.startFree+" livres · £"+(r.startCash/10).toFixed(1)+" M em caixa · "+r.estimated+" preços sem histórico"}</p>
  {columns.map((k,i)=>{const x=r[k];return <div key={k} className="my-3"><strong>{labels[i]} · {x.pts} pts · {x.chip||"sem chip"} · custo {x.hit}</strong><p>C {x.cap} · V {x.vice}</p>
  <p>Onze · {x.xi.join(", ")}</p><p>Banco · {x.bench.join(", ")}</p>
  {i>=2&&r.g>1&&!!x.buy.length&&<p>Saem {x.sell.join(", ")} · Entram {x.buy.join(", ")}</p>}</div>})}</details>)}</details>
- <p className="mt-3 text-xs text-text-muted">Reconstrução histórica · 18 chamadas conjuntas. Em C, a J1 coincide com A. O mesmo chip pode reaparecer em C até o usares na realidade. Falta o arquivo integral de notícias, rivais e odds. Os cenários partilham contexto e usam opções históricas reconstruídas. Os resultados não são um registo de recomendações em direto.</p>
+ <p className="mt-3 text-xs text-text-muted">Reconstrução histórica · 18 chamadas conjuntas · {data.verified===126?"126 onzes conferidos":"verificação em falta"}.  Em C, a J1 coincide com A. O mesmo chip pode reaparecer em C até o usares na realidade. Falta o arquivo integral de notícias, rivais e odds. Os cenários partilham contexto e usam opções históricas reconstruídas. Os resultados não são um registo de recomendações em direto.</p>
  </section>
 }
