@@ -750,6 +750,7 @@ export default async function Home({
   const decisionHistory = teamId === Number(DEFAULT_TEAM_ID)
     ? await getDecisionHistory()
     : { configured: false, rows: [], totalDiff: 0, settled: 0 };
+  const deferral=planDeferral(scored,squadState,baseline,transferPlanOpts);
   const original=baseline.recommended;
   const eligible=standardView && upcomingEvent?.id===fromEvent && squadState.available &&
     original?.feasible && original.key!=="wildcard" && !getFplDataHealth().degraded;
@@ -760,14 +761,16 @@ export default async function Home({
     event:fromEvent,now:nowMs,deadline:upcomingEvent.deadline_time,plan:original,
     hold:baseline.hold,alternatives:[...baseline.plans,...(baseline.smallerPlans??[])],
     captain:originalCaptain,vice:originalVice,elite,rivals:publicSquads,news:externalResearch,
-    history:decisionHistory,free:squadState.freeTransfers,chip:null,pool:scored,previous:lastPublishedEvent
+    history:decisionHistory,free:squadState.freeTransfers,deferral,pool:scored,previous:lastPublishedEvent
   }):null;
   const selected=decision?.selected;
   const finalPlan=selected?{...selected.plan,captain:selected.captain,viceCaptain:selected.vice,
     rationale:decision?.reason??selected.plan.rationale}:original;
   const transferAdvice=selected&&finalPlan?{...baseline,recommended:finalPlan,
-    plans:[finalPlan,...baseline.plans.filter(p=>p.key!==finalPlan.key)]}:baseline;
-  const changed=!!selected&&(selected.plan!==original||selected.captain.element.id!==originalCaptain?.element.id);
+    plans:[finalPlan,...baseline.plans.filter(p=>p.key!==finalPlan.key)],
+    mediumTerm:deferral?.deferredMoves.length?
+      "Se guardares as transferências, a simulação admite "+deferral.freeNextWeek+" livres na próxima jornada. Reavalia preços e minutos antes de avançar.":"Reavalia o calendário e as notícias após a jornada."}:baseline;
+
   const policyShadow = compareTransferPolicies(transferAdvice.plans, transferAdvice.recommended);
   if (plannerDurationMs > 3000) {
     console.warn("fpl:slow-transfer-planner", {
@@ -778,17 +781,6 @@ export default async function Home({
     });
   }
 
-  // "E se não gastar nada esta semana, para na próxima ter duas e meter os
-  // dois jogadores que quero?" — a pergunta que qualquer gestor faz e que o
-  // planeador nunca tinha respondido. Corre o MESMO planeador com mais uma
-  // transferência livre; reimplementá-lo aqui compararia duas coisas
-  // diferentes.
-  const deferral = planDeferral(
-    scored,
-    squadState,
-    transferAdvice,
-    transferPlanOpts
-  );
   // Search across sequential gameweeks ONLY in the simulator. Each week's
   // independently recomputed model uses today's information and the actual
   // fixture week (not a flat five-week average).
@@ -1204,7 +1196,7 @@ export default async function Home({
           </div>
 
           <details className="mb-4 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-semibold">Comparar capitães e planear chips</summary>
-          {!changed&&<DeferralPanel plan={deferral} />}
+          {!selected&&<DeferralPanel plan={deferral} />}
 
           {/* A braçadeira aparecia como um nome sem contexto. Dobra pontos:
               é a decisão semanal de maior alavancagem e a que mais merece
@@ -1401,7 +1393,7 @@ export default async function Home({
                 wildcardAdvised:transferAdvice.wildcard?.advise??false,
                 wildcardGain:transferAdvice.wildcard?.gain??null,
                 wildcardRequired:transferAdvice.wildcard?.requiredGain??null,
-                waiting:changed?null:deferral?.headline??null,
+                waiting:selected?null:deferral?.headline??null,
                 horizon:multiPeriod?.horizon??requestedHorizon,
                 multiGain:multiPeriod?.available?multiPeriod.gainVsHold:null,
                 multiMoves:multiPeriod?.steps.map(step=>({
@@ -1449,7 +1441,7 @@ export default async function Home({
               </div>
               <div className="mt-4">
                 <SubHeading>E se esperasse e acumulasse mais uma FT?</SubHeading>
-          {!changed&&<DeferralPanel plan={deferral} />}
+          {!selected&&<DeferralPanel plan={deferral} />}
                 <p className="mt-2 text-xs text-text-muted">
                   Projeção condicional feita com a informação de hoje. Ainda não é um otimizador
                   completo de sequências de transferências em várias jornadas.
