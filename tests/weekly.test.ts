@@ -150,6 +150,7 @@ import {compareFreePlans,assessPlan as assessBundle,adjudicate as verdict26,lega
  assert.equal(decision.winner?.plan.moves.length,1);
  assert.equal(verdict26(hold,good,judge(hold),judge(good),[],9,"Troca melhora cinco jornadas, com minutos estáveis.").accept,true);
  assert.equal(verdict26(hold,good,judge(hold),judge(good),[],9,"").accept,false);
+ assert.match(verdict26(hold,{...hold,bench:[...hold.bench].reverse()},judge(hold),judge(hold),[],0,"Apenas alteração da ordem de suplentes.").reason,/Só difere a ordem do banco/);
  console.log("Dynamic FT margins, scenario risk and AI autonomy passed");
  console.log("Joint audit: transfers, captain, chip opportunity cost and evidence passed");
 }

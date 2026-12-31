@@ -10,7 +10,7 @@ import {historicalPress} from "./pressArchive26";
 import {evidence} from "./roleEvidence";
 import {id,min,rnd,total,xp} from "./strategy26";
 import {bridges} from "./paths26";
-import {EMPTY_SQUAD_STATE} from "./squadstate";
+import {EMPTY_SQUAD_STATE,reconstructFreeTransfers} from "./squadstate";
 import {exactFreeCandidates} from "./transferplan";
 import {risk19,allow19} from "./risk19";
 import {simulateLineup,type SimulatedPlayer} from "./lineupsettlement";
@@ -274,8 +274,13 @@ function verifyState(g:number,x:Score,s:State,prev:State){
    throw Error("estado de época J"+g);
 }
 async function verify(rows:Stored[],controls:Archive[][]){
- const {b,weeks}=await source();
+ const {b,weeks,h}=await source();
  const positions=new Map(b.elements.map(p=>[p.id,p.element_type]));
+ // Score the agent's own legal proposal before the veto, independently of
+ // the approved plan. A rolling total is valid only while the next state is
+ // identical (same squad, bank, chips and free transfers).
+ const proposals:Score[][]=[];
+ let diverged=0;
  let verified=0,controlsVerified=0;
  for(const [i,row] of rows.entries()){
    const {p,live}=weeks[i];
@@ -292,10 +297,20 @@ async function verify(rows:Stored[],controls:Archive[][]){
        if(j<2)verified++;else controlsVerified++;
      }
    }
+   const raw=row.audit.map((a,j)=>{
+     const x=row.points[j],line=a.chosen;
+     const free=j===1?(rows[i-1]?.aiNext.free??1):reconstructFreeTransfers(h.current,h.chips,row.g).freeTransfers;
+     const hit=j===0||row.g===1&&j===2?x.hit:["wildcard","freehit"].includes(a.chip)||row.g===1?0:4*Math.max(0,a.buy.length-free);
+     if(j===1&&!diverged&&(a.chip!==x.chip||setKey(ids(line))!==setKey(ids(x.line))))diverged=row.g;
+     const calc=simulateLineup({...line,chip:a.chip,hitCost:hit,players});
+     if(!calc.reliable||a.status!=="rejected"&&calc.points!==x.pts)throw Error("parecer J"+row.g);
+     return {...x,chip:a.chip,hit,line,pts:calc.points};
+   });
+   proposals.push(raw);
    verifyState(row.g,row.points[1],row.aiNext,rows[i-1]?.aiNext??core.initial);
    verifyState(row.g,row.math[1],row.modelNext,rows[i-1]?.modelNext??core.initial);
  }
- return {verified,controlsVerified};
+ return {verified,controlsVerified,proposals,diverged};
 }
 
 export async function compareResults(){
@@ -305,19 +320,35 @@ export async function compareResults(){
  if(!prior.valid)throw Error("controlos incompletos");
  const controls=[prior.ai,prior.model,prior.combined].map(a=>a.slice(0,rows.length) as Archive[]);
  const [old,model,combined]=controls;
- const checks=await verify(rows,controls);
+ const {proposals,diverged,...checks}=await verify(rows,controls);
  const complete=rows.length===18;
  // Same official J18 refresh applied to all old/new lineups together, after
  // selecting every plan and validating the archived settlement.
  const closed=complete&&await refresh18([rows[17],...controls.map(a=>a[17])],
-   [...rows[17].points,...rows[17].math,...controls.flatMap(a=>a[17].points)]).catch(()=>false);
+   [...rows[17].points,...rows[17].math,...proposals[17],...controls.flatMap(a=>a[17].points)]).catch(()=>false);
  const totals=(a:Archive[])=>formats.map((_,j)=>a.reduce((n,r)=>n+r.points[j].pts,0));
  const status=(s:Audit["status"])=>formats.map((_,j)=>rows.filter(r=>r.audit[j].status===s).length);
  return {complete,completed:rows.length,calls:Number(count??0),...checks,closed,
    real:rows.reduce((n,r)=>n+r.real,0),previousAI:totals(old),previousModel:totals(model),previousCombinedModel:totals(combined),
+   raw:formats.map((_,j)=>j===1&&diverged&&diverged<rows.length?null:proposals.reduce((n,x)=>n+x[j].pts,0)),
+   diverged,proposalChecks:proposals.length*3,
    ai:totals(rows),model:totals(rows.map(r=>({...r,points:r.math}))),tokens:rows.reduce((n,r)=>n+r.tokens,0),
    matched:status("matched"),accepted:status("accepted"),rejected:status("rejected"),
    missingPress:rows.filter(r=>!r.press).map(r=>r.g),missingCohort:rows.filter(r=>r.g>1&&!r.elite).map(r=>r.g),
-   rounds:rows.map((r,i)=>({...summary(r),previousAI:old[i].points.map(x=>x.pts),previousModel:model[i].points.map(x=>x.pts),
+   rounds:rows.map((r,i)=>({...summary(r),raw:proposals[i].map(x=>x.pts),previousAI:old[i].points.map(x=>x.pts),previousModel:model[i].points.map(x=>x.pts),
      previousCombinedModel:combined[i].points.map(x=>x.pts)}))};
+}
+
+// A completed historical study is immutable. Serve the checked scorecard,
+// never a paid request, when the analysis page is opened.
+export async function publishedComparison(){
+ const db=getRedis();
+ if(!db)return null;
+ const scorecard=tag+"published:1";
+ const cached=await db.get<Awaited<ReturnType<typeof compareResults>>>(scorecard);
+ if(cached?.closed&&cached.complete)return cached;
+ const report=await compareResults();
+ if(!report.complete||!report.closed||report.verified!==108||report.controlsVerified!==162||report.proposalChecks!==54)return null;
+ await db.set(scorecard,report,{ex:year,nx:true});
+ return report;
 }

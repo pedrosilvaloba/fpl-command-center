@@ -76,6 +76,9 @@ export function adjudicate(base:Plan,proposal:Plan,model:Assessment,agent:Assess
  if(!agent.ok)return reject(agent.reason);
  if(!Number.isFinite(rawAdvantage)||!Number.isFinite(model.score))return reject("Sem referência matemática válida.");
  if(fingerprint(base,model.chip)===fingerprint(proposal,agent.chip))return reject("A IA confirmou a decisão do modelo.");
+ if(reason!==undefined&&fingerprint({...base,bench:proposal.bench},model.chip)===fingerprint(proposal,agent.chip)){
+   return reject("A IA e o modelo concordam nas trocas, no onze, na braçadeira e no chip. Só difere a ordem do banco. Mantém-se a do modelo.");
+ }
  if(agent.chip==="freehit"||model.chip==="freehit")return reject("O Free Hit fica sujeito à comparação matemática dos planteis.");
  const extra=(p:Plan,k:number,chip:string|null)=>Number(p.xi.some(x=>id(x)===k))+
    (p.captain&&id(p.captain)===k?(chip==="3xc"?2:1):0)+Number(chip==="bboost"&&p.bench.some(x=>id(x)===k));

@@ -215,7 +215,11 @@ export async function getBootstrap(): Promise<FplBootstrap> {
     try {
       const cached = await redis.get<string>(BOOTSTRAP_LIVE_KEY);
       if (typeof cached === "string" && cached.length) {
-        return decodeSnapshot<FplBootstrap>(cached);
+        const current=decodeSnapshot<FplBootstrap>(cached);
+        // Only a successful live response populates this five-minute key.
+        // Another worker may have restored fresh data after our last failure.
+        markLive("/bootstrap-static/");
+        return current;
       }
     } catch { /* cache failure must not break live data */ }
   }

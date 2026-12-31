@@ -821,7 +821,7 @@ export default async function Home({
   const evaluate=(p:WeeklyPlan,h:WeeklyPlan,chip?:string)=>assessPlan(p,h,terms(p,chip),terms(h),squadState.freeTransfers,fromEvent-1);
   const proposed=initial?choosePair(initial):null;
   const preflight=standardView&&wait&&proposed&&squadState.available?evaluate(proposed,wait):null;
-  const comparison=standardView&&wait&&squadState.available?compareFreePlans(wait,
+  const comparison=standardView&&wait&&squadState.available&&!getFplDataHealth().degraded?compareFreePlans(wait,
     [...(baseline.byTransferCount??[]),...baseline.plans].map(p=>p?choosePair(p):null),
     squadState.freeTransfers,p=>evaluate(p,wait)):null;
   const priority=preflight?.ok&&proposed&&(proposed.key==="wildcard"||
@@ -1096,7 +1096,7 @@ export default async function Home({
     <p className="my-2 text-text-muted">Cenários antes do parecer da IA. A margem desce com o saldo de livres. Só comparamos as opções permitidas pelo orçamento e pelo plantel permanente.</p>
     {ftRows.map(r=><div key={r.n} className="border-t border-border py-2 leading-relaxed">
       <b>{r.n} · {r.trocas===null?"Sem solução válida":r.trocas.join(" · ")||"Manter"}</b>
-      {r.trocas!==null&&<><span> · {r.livresDepois} livres na J{fromEvent+1}</span>
+      {r.trocas!==null&&<><span> · {fromEvent<38?<>{r.livresDepois} {r.livresDepois===1?"livre":"livres"} na J{fromEvent+1}</>:"Fim de época"}</span>
       <p>J{fromEvent} · {r.today?.toFixed(1)} pts com braçadeira. Cinco jornadas · {r.gain?.toFixed(1)} pts sem braçadeira ou chip.</p>
       {r.scenario&&r.n>0&&<p>Adverso {r.scenario.downside.toFixed(1)} · central {r.gain?.toFixed(1)} · favorável {r.scenario.upside.toFixed(1)} · média {r.scenario.expected.toFixed(1)} · margem {r.scenario.margin.toFixed(2)} pts. Peso dos cenários negativos {Math.round(100*r.scenario.negative)}%.</p>}
       <p>Valor líquido {r.utility?.toFixed(2)} pts, incluindo capitão, chip e reserva de {r.scenario?.reserve.toFixed(2)} pts pelas livres gastas. {r.reason||(comparison.winner?.plan.moves.length===r.n&&!priority?"Escolha do modelo.":"")}</p></>}

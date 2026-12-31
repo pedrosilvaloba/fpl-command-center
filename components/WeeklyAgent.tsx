@@ -323,7 +323,7 @@ export default async function decideWeekly(i:Input){
   const same=gate?.reason==="A IA confirmou a decisão do modelo.";
   const proposedChip=typeof result==="string"?"":result.chip;
   const chipNames:Record<string,string>={auto:"automático",esperar:"guardar",bboost:"Bench Boost",freehit:"Free Hit","3xc":"Triplo capitão",wildcard:"Wildcard"};
-  const verdictText=selected?"Aceite":same?"Confirmada":"Rejeitada";
+  const verdictText=selected?"Aceite":same?"Confirmada":gate?.reason.includes("Só difere a ordem do banco")?"Acordo parcial · só difere o banco":"Rejeitada";
   const agentPanel=answer&&typeof result!=="string"?<div className="space-y-2 border-b border-border pb-3" data-agent-outcome={verdictText}>
     <p className="text-xs font-semibold text-accent">Proposta da IA · {verdictText}</p>
     {candidate?<><p className="font-semibold">{candidate.plan.moves.map(m=>name(m.out)+" → "+name(m.in)).join(" · ")||"Manter o plantel"} · C {name(candidate.captain)} · V {name(candidate.vice)}</p>
@@ -345,7 +345,7 @@ export default async function decideWeekly(i:Input){
       {typeof result==="string"?result:"GPT-6 Luna · "+new Date(result.at).toLocaleString("pt-PT",{timeZone:"Europe/Lisbon",dateStyle:"short",timeStyle:"short"})+(result.reused?" · análise guardada":"")}
     </div>
     {agentPanel}
-    <p className="font-semibold">Plano validado · {plan.key==="wildcard"?"Wildcard · ":""}{plan.moves.map(m=>m.out.element.web_name+" → "+m.in.element.web_name).join(" · ")||"Manter o plantel"} · C {name(captain)}</p>
+    <p className="font-semibold">{gate?.model.chip==="freehit"?"Base antes do Free Hit":"Plano validado"} · {plan.key==="wildcard"?"Wildcard · ":""}{plan.moves.map(m=>m.out.element.web_name+" → "+m.in.element.web_name).join(" · ")||"Manter o plantel"} · C {name(captain)}</p>
     {selected&&chosenPath&&<p>J{i.event+1} · {chosenPath.next} · saldo previsto £{chosenPath.cash} M a preços de hoje.</p>}
     {selected&&plan.moves.length>0&&auditResult.fragil&&<p>Margem frágil · se os reforços renderem menos 20% e quem sai recuperar minutos, o ganho em cinco jornadas pode cair para {auditResult.conjunto} pts.</p>}
     {disputes.length>0&&<p>Antes de trocar, confirma os minutos de {disputes.flatMap(m=>[m.in,m.out]).filter(p=>view.get(id(p))?.conflict).map(name).join(", ")}. As fontes discordam.</p>}

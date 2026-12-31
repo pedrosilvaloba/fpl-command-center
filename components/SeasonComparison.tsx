@@ -1,3 +1,4 @@
+import Comparison19 from "./Comparison19";
 import Experiment26 from "./Experiment26";
 import ThirdResults from "./ThirdResults";
 import Study26 from "./Study26";
@@ -27,7 +28,7 @@ export default async function SeasonComparison({history,events}:{history:Decisio
   return <OfficialCheck team={team} event={last} chip={p.active_chip??null} captain={name(p.picks.find(x=>x.is_captain)?.element)}
    moves={t.filter(x=>x.event===last).map(x=>name(x.element_out)+" → "+name(x.element_in))}/>;
  }).catch(()=>null):null;
- return <><Experiment26/><ThirdResults/>{official}<details><summary>Arquivo · versões anteriores</summary><Study26/><ReplayResults/></details><section id="historico18" className="space-y-2 rounded-xl border border-border p-4 text-sm">
+ return <><Comparison19/><details><summary>Testes anteriores e módulos da IA</summary><Experiment26/><ThirdResults/></details>{official}<details><summary>Arquivo · versões anteriores</summary><Study26/><ReplayResults/></details><section id="historico18" className="space-y-2 rounded-xl border border-border p-4 text-sm">
  <strong>J1–18 · resultados e conselhos da época</strong>
  <p>{closed.length} jornadas fechadas · {closed.reduce((n,r)=>n+r.real,0)} pontos teus após penalizações.</p>
  <p>Nas {paired.length} jornadas com conselho verificado · Tu {paired.reduce((n,r)=>n+r.real,0)} · Modelo da época {paired.reduce((n,r)=>n+(r.recorded??0),0)}</p>
