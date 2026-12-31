@@ -13,7 +13,7 @@ export async function GET(req:Request){
  if(!await db.set(key,1,{nx:true,ex:240}))return Response.json({cached:true});
  const r=await fetch("https://fpl-command-center-od2z.vercel.app/?view=hoje",{cache:"no-store",signal:AbortSignal.timeout(99000)});
  const page=await r.text();
- const ok=r.ok&&page.includes("DECISÃO IA")&&page.includes("GPT-6 Luna ·");
+ const ok=r.ok&&page.includes('data-weekly-reviewed="yes"')&&page.includes("GPT-6 Luna ·");
  if(ok)await db.expire(key,604800);
  return Response.json({stage,ok});
 }

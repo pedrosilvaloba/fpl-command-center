@@ -45,7 +45,7 @@ export function assessPlan(p:Plan,h:Plan,policy:Policy,wait:Policy,free:number):
  const score=gain+arm(p)-arm(h)+policy.edge-wait.edge;
  const today=immediate(p)-immediate(h);
  if(![gain,downside,score,today,p.requiredEdge,p.netGainVsHold].every(Number.isFinite))return invalid("Projeções insuficientes.");
- const reason=!p.moves.length?"":downside<0?"A troca perde pontos no cenário adverso.":score<=0?"Manter oferece mais valor com capitão e chips.":Math.min(gain,p.netGainVsHold)<p.requiredEdge?"Ganho abaixo da margem de segurança.":"";
+ const reason=!p.moves.length?"":downside+1e-8<p.requiredEdge?"A troca não resiste ao cenário adverso.":score<=0?"Manter oferece mais valor com capitão e chips.":Math.min(gain,p.netGainVsHold)<p.requiredEdge?"Ganho abaixo da margem de segurança.":"";
  return {ok:!reason,reason,gain:round(gain),downside:round(downside),score:round(score),today:round(today),chip:policy.chip};
 }
 export function reprice(p:Plan,pool:Map<number,P>):Plan{
@@ -61,7 +61,7 @@ export function adjudicate(base:Plan,proposal:Plan,model:Assessment,agent:Assess
  const delta=round(agent.score-model.score);
  const reject=(reason:string)=>({accept:false,reason,delta,source:""});
  if(!agent.ok)return reject(agent.reason);
- if(!model.ok||!Number.isFinite(rawAdvantage))return reject("Sem referência matemática válida.");
+ if(!Number.isFinite(rawAdvantage)||!Number.isFinite(model.score))return reject("Sem referência matemática válida.");
  if(fingerprint(base,model.chip)===fingerprint(proposal,agent.chip))return reject("A IA confirmou a decisão do modelo.");
  if(agent.chip==="freehit"||model.chip==="freehit")return reject("O Free Hit fica sujeito à comparação matemática dos planteis.");
  const extra=(p:Plan,k:number,chip:string|null)=>Number(p.xi.some(x=>id(x)===k))+
@@ -69,6 +69,6 @@ export function adjudicate(base:Plan,proposal:Plan,model:Assessment,agent:Assess
  const support=proof.filter(x=>x.source&&Number.isFinite(x.delta)&&
    (extra(proposal,x.id,agent.chip)-extra(base,x.id,model.chip))*x.delta>0);
  if(!support.length)return reject("Sem informação nova que favoreça a alteração.");
- if(delta<1||delta-rawAdvantage<.25)return reject("A informação nova não altera suficientemente a comparação.");
+ if(delta<1||delta-rawAdvantage<.25-1e-8)return reject("A informação nova não altera suficientemente a comparação.");
  return {accept:true,delta,reason:"A alternativa passou a auditoria.",source:support[0].source};
 }

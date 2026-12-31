@@ -779,7 +779,7 @@ export default async function Home({
     if(scenario){scenario.advised=false;scenario.verdict=baseline.wildcard.text}
     if(baseline.recommended?.key==="wildcard")baseline.recommended=baseline.hold;
   }
-  const deferral=planDeferral(scored,squadState,baseline,transferPlanOpts);
+
   const bench = orderBench(squad.filter((p) => !starters.includes(p)));
 
   // ---- chips: Bench Boost, Triple Captain, Free Hit ---------------------
@@ -822,6 +822,7 @@ export default async function Home({
   const proposed=initial?choosePair(initial):null;
   const preflight=standardView&&wait&&proposed&&squadState.available?evaluate(proposed,wait):null;
   const original=preflight&&!preflight.ok&&wait?wait:proposed;
+  const deferral=planDeferral(scored,squadState,{...baseline,recommended:original},transferPlanOpts);
   const review=(p:WeeklyPlan,chip:string|undefined,updates:ScoredPlayer[],proof:Proof[])=>{
     if(!wait||!original)throw Error("Sem plantel de referência");
     const ids=new Set(proof.map(x=>x.id));
@@ -1108,7 +1109,7 @@ export default async function Home({
           .filter(p => Number.isFinite(p.expectedPointsNext))
           .slice().sort((a,b) => b.expectedPointsNext - a.expectedPointsNext ||
             a.element.id - b.element.id)[0]?.element.id ?? null,
-        modelVersion:"weekly-6",predictedXi: advisedPlan?.xiNextPoints ?? xiExpected,
+        modelVersion:"weekly-joint-1",predictedXi: advisedPlan?.xiNextPoints ?? xiExpected,
         teamId,
         holdBaseline: transferAdvice.hold
           ? {
@@ -1233,18 +1234,19 @@ export default async function Home({
             vice={decisionVice?.element.web_name??"—"}
             freeTransfers={squadState.available?squadState.freeTransfers:null}
             bank={squadState.available?squadState.totalBudgetM:null}
-            gain={temporary?null:advisedPlan?.netGainVsHold??null}
+            gain={temporary?null:finalCheck?.score??advisedPlan?.netGainVsHold??null}
             simHref={viewHref(teamId,"simular")+"#comparar"}
           >
             {advisedPlan&&<div className="mt-3 text-sm">
               <strong>{temporary?"Free Hit · regressam os teus 15 e as livres":advisedChip==="3xc"?"Triplo capitão":advisedChip==="bboost"?"Bench Boost":advisedChip==="wildcard"?"Wildcard":"Sem chip"} · {advisedPlan.hitCost} pts de custo</strong>
-              {baseline.hold&&<p>Onze vs. manter · {(advisedPlan.xiNextPoints-baseline.hold.xiNextPoints-advisedPlan.hitCost).toFixed(1)} pts nesta jornada, sem capitão ou chip.</p>}
+              {baseline.hold&&advisedPlan.moves.length>0&&<p>Onze vs. manter · {(advisedPlan.xiNextPoints-(decision?.checkedHold??baseline.hold).xiNextPoints-advisedPlan.hitCost).toFixed(1)} pts nesta jornada, sem capitão ou chip.</p>}
               {riskText&&!temporary&&<p className="mt-2 text-[#fbe594]">{riskText}</p>}
               {advisedPlan.moves.length>2&&<details><summary>Ver as {advisedPlan.moves.length} trocas</summary>{advisedPlan.moves.map(m=><p key={m.out.element.id}>{m.out.element.web_name} → {m.in.element.web_name}</p>)}</details>}
-              {preflight&&!preflight.ok&&!temporary&&<p className="mt-1 text-xs">Plano inicial rejeitado · {preflight.reason}</p>}
+              {preflight&&!preflight.ok&&!temporary&&<p className="mt-1 text-xs">{proposed?.moves.map(m=>m.out.element.web_name+" → "+m.in.element.web_name).join(" · ")} · {preflight.reason} {proposed&&preflight.downside<proposed.requiredEdge&&<>Ganho no cenário adverso de {preflight.downside.toFixed(1)} pts, abaixo dos {proposed.requiredEdge.toFixed(1)} exigidos.</>}</p>}
               {selected&&gateReport&&<p className="mt-1 text-xs">IA · +{gateReport.delta.toFixed(1)} pts estimados face ao modelo · {gateReport.source}</p>}
               {eligible&&!selected&&!temporary&&<p className="mt-1 text-xs">{gateReport?.reason??decision?.status??"IA indisponível"}</p>}
               {finalCheck&&<details className="mt-2 text-xs"><summary>Auditoria da decisão</summary>
+                {preflight&&!preflight.ok&&proposed&&proposed.moves.length>0&&<p>Plano inicial · {preflight.gain.toFixed(1)} pts líquidos em cinco jornadas. Com menos 20% de rendimento dos reforços e recuperação dos minutos de quem sai · {preflight.downside.toFixed(1)} pts.</p>}
                 <p>Face a manter · {finalCheck.score.toFixed(1)} pts em cinco jornadas, incluindo a braçadeira desta jornada, penalizações e o valor líquido do chip.</p>
                 {advisedPlan.moves.length>0&&<p>Trocas sem braçadeira nem chip · {finalCheck.gain.toFixed(1)} pts líquidos. Se quem entra render menos 20% e quem sai recuperar minutos · {finalCheck.downside.toFixed(1)} pts.</p>}
                 {gateReport&&!selected&&<p>A IA só altera o plano com evidência relevante, vantagem de pelo menos 1 ponto e melhoria de 0,25 pontos atribuível à nova informação.</p>}
@@ -1450,7 +1452,7 @@ export default async function Home({
         </>)}
         {view === "simular" && (<>
           <TierHeading label="Simular" note="escolhe uma opção e vê a equipa" />
-          {advisedPlan&&baseline.hold&&<CompareNow plan={advisedPlan} hold={baseline.hold} chip={advisedChip}/>}
+          {advisedPlan&&baseline.hold&&<CompareNow plan={advisedPlan} hold={decision?.checkedHold??baseline.hold} chip={advisedChip}/>}
           <Section id="laboratorio" title="Experimentar outro plano"
             eyebrow="Sem alterar a tua equipa FPL">
             <div className="mb-4 flex flex-wrap gap-2">

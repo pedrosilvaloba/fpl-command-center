@@ -104,12 +104,15 @@ import {assessPlan as assessBundle,adjudicate as verdict26,legal as legal26} fro
  assert.equal(model.ok,true);
  assert.equal(ok.downside,4);
  assert.equal(ok.score,10);
+ assert.equal(assessBundle(trade(26),hold,no,no,1).ok,false);
+ assert.equal(assessBundle(trade(27.5),hold,no,no,1).ok,true);
  assert.equal(assessBundle(trade(24),hold,no,no,1).ok,false);
  assert.equal(assessBundle(good,hold,no,{chip:"bboost",edge:12},1).ok,false);
  assert.equal(assessBundle(good,hold,{chip:"freehit",edge:8},no,1).ok,false);
  assert.equal(assessBundle(good,hold,{chip:"3xc",edge:2},no,1).score,12);
  assert.equal(assessBundle({...good,key:"wildcard"},hold,no,no,1).ok,false);
  assert.equal(assessBundle({...good,key:"com-hit",hitCost:4},hold,no,no,0).score,6);
+ assert.equal(assessBundle({...good,key:"com-hit",hitCost:4},hold,no,no,0).ok,false);
  assert.equal(legal26({...good,bankAfterM:-.1},hold,1),false);
  assert.equal(legal26({...good,viceCaptain:good.captain},hold,1),false);
  assert.equal(legal26({...good,moves:[{...good.moves[0],out:good.moves[0].in}]},hold,1),false);
