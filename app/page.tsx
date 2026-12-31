@@ -1,3 +1,5 @@
+import {assessPlan,adjudicate,reprice,type Proof} from "@/lib/decisionGate";
+import {decisionMargin,type TransferPlan as WeeklyPlan} from "@/lib/transferplan";
 import {recentRoles} from "@/lib/recentRoles";
 import CompareNow from "@/components/CompareNow";
 import {lineOf} from "@/lib/decisionCheck";
@@ -778,26 +780,89 @@ export default async function Home({
     if(baseline.recommended?.key==="wildcard")baseline.recommended=baseline.hold;
   }
   const deferral=planDeferral(scored,squadState,baseline,transferPlanOpts);
-  const original=baseline.recommended;
-  const pair=original?leaders(original.xi,Math.max(-1,Math.min(1,posture.beta)),elite?.event===lastPublishedEvent?elite.cap:{})[0]:undefined;
-  if(pair&&original){original.captain=pair.captain;original.viceCaptain=pair.vice}
+  const bench = orderBench(squad.filter((p) => !starters.includes(p)));
+
+  // ---- chips: Bench Boost, Triple Captain, Free Hit ---------------------
+  // Uses the RECOMMENDED squad when there is one — a Bench Boost is worth
+  // what the bench you will actually field scores, not what today's bench
+  // would have scored before the transfer.
+  // O valor de cada chip em cada jornada do horizonte visível. Reescala
+  // cada jogador pela qualidade do calendário dessa semana — o que capta
+  // exatamente as duas coisas que decidem um chip: brancas (zero jogos) e
+  // duplas (dois).
+  const fh=baseline.scenarios.find(x=>x.chip==="freehit"&&x.available&&x.plan?.feasible&&x.plan.bankAfterM>=0);
+  const allowFH=!!fh?.plan&&!squadState.chips.some(x=>x.name==="freehit"&&x.usedAtEvents.includes(fromEvent-1));
+  function policy(plan:WeeklyPlan|null,proposal?:string){
+    const xi=plan?.xi??starters,reserves=plan?.bench??bench,leader=plan?.captain??captain;
+    const projections=projectChipsByEvent(xi,reserves,expectationsByTeamForDisplay,fromEvent,expiry(fromEvent)-fromEvent+1,leader);
+    const recommendations=oneChip(planChips({currentEvent:fromEvent,chips:squadState.chips,xi,bench:reserves,captain:leader,calendar,
+      leagueChips:leagueChipState.available?leagueChipState.summaries:undefined,projections}),fromEvent,plan?.key==="wildcard");
+    const free=recommendations.find(x=>x.chip==="freehit");
+    if(free){
+      if(!allowFH||!fh?.plan){free.verdict="indisponível";free.valueNow=0;free.reason="Sem Free Hit válido nesta jornada."}
+      else{
+       const top=leaders(fh.plan.xi)[0]?.captain??fh.plan.captain;
+       free.valueNow=Math.max(0,fh.plan.xiNextPoints+(top?.expectedPointsNext??0)-(plan?.xiNextPoints??0)-(leader?.expectedPointsNext??0)+(plan?.hitCost??0));
+      }
+    }
+    const dates=fullCalendar({currentEvent:fromEvent,chips:squadState.chips,projections,wildcardAdvised:plan?.key==="wildcard",eliteGaps:eliteMissing.length},recommendations,proposal);
+    return {projections,recommendations,dates};
+  }
+  const initial=baseline.recommended;
+  const choosePair=(p:WeeklyPlan)=>{
+    const duo=leaders(p.xi,Math.max(-1,Math.min(1,posture.beta)),elite?.event===lastPublishedEvent?elite.cap:{})[0];
+    return duo?{...p,captain:duo.captain,viceCaptain:duo.vice}:p;
+  };
+  const wait=baseline.hold?choosePair(baseline.hold):null;
+  const terms=(p:WeeklyPlan,chip?:string)=>{
+    const d=policy(p,chip).dates;
+    return {chip:d.slots.find(x=>x.event===fromEvent)?.chip??null,edge:d.edge};
+  };
+  const evaluate=(p:WeeklyPlan,h:WeeklyPlan,chip?:string)=>assessPlan(p,h,terms(p,chip),terms(h),squadState.freeTransfers);
+  const proposed=initial?choosePair(initial):null;
+  const preflight=standardView&&wait&&proposed&&squadState.available?evaluate(proposed,wait):null;
+  const original=preflight&&!preflight.ok&&wait?wait:proposed;
+  const review=(p:WeeklyPlan,chip:string|undefined,updates:ScoredPlayer[],proof:Proof[])=>{
+    if(!wait||!original)throw Error("Sem plantel de referência");
+    const ids=new Set(proof.map(x=>x.id));
+    const updated=new Map(scored.map(x=>[x.element.id,x]));
+    for(const x of updates)if(ids.has(x.element.id))updated.set(x.element.id,x);
+    const prices=new Map(scored.map(x=>[x.element.id,x]));
+    const h=reprice(wait,updated);
+    const ref=reprice(original,updated);
+    const offer=reprice(p,updated);
+    const correction=h.xiWindowPoints-wait.xiWindowPoints;
+    ref.netGainVsHold-=correction;
+    offer.netGainVsHold=Math.min(p.netGainVsHold,offer.xiWindowPoints-h.xiWindowPoints-offer.hitCost);
+    if(offer.moves.length)offer.requiredEdge=Math.max(offer.requiredEdge,
+      offer.key==="wildcard"?baseline.wildcard?.requiredGain??Infinity:
+      decisionMargin(offer.key,offer.confidence,fromEvent-1,offer.moves.length));
+    const raw=reprice(p,prices);
+    const challenger=evaluate(offer,h,chip);
+    const model=evaluate(ref,h);
+    const rawDelta=evaluate(raw,wait,chip).score-evaluate(original,wait).score;
+    const outcome=adjudicate(ref,offer,model,challenger,proof,rawDelta);
+    return {...outcome,model,challenger,plan:offer,hold:h};
+  };
   const eligible=standardView && upcomingEvent?.id===fromEvent && squadState.available &&
     original?.feasible && !getFplDataHealth().degraded;
   const originalCaptain=original?.captain;
   const originalVice=original?.viceCaptain?.element.id===originalCaptain?.element.id?original?.captain:original?.viceCaptain;
   const decision=eligible&&original&&baseline.hold&&upcomingEvent?await decideWeekly({
-    recentStarts:verified?recentMinutes?.players:undefined,
+    review,recentStarts:verified?recentMinutes?.players:undefined,
     fixtures:fixtures.filter(f=>f.event===fromEvent),
     wc:wc&&baseline.wildcard&&baseline.scenarios.some(x=>x.chip==="wildcard"&&x.available)&&wc.feasible&&wcSafe(fromEvent,wc.bankAfterM,baseline.wildcard.gain,wc.moves.length,baseline.hold.squad.filter(x=>min(x)<35).length)?{...wc,key:"wildcard"}:undefined,
     freeHitGain:baseline.scenarios.find(x=>x.chip==="freehit"&&x.available)?.gainNext,expectations:expectationsByTeamForDisplay,state:squadState,odds:!!oddsMatches?.length,event:fromEvent,now:nowMs,deadline:upcomingEvent.deadline_time,plan:original,
-    hold:baseline.hold,alternatives:[...baseline.plans,...(baseline.smallerPlans??[])],
+    hold:wait??baseline.hold,alternatives:[...baseline.plans,...(baseline.smallerPlans??[])],
     captain:originalCaptain,vice:originalVice,elite,rivals:publicSquads,news:externalResearch,
     history:decisionHistory,free:squadState.freeTransfers,deferral,pool:scored,previous:lastPublishedEvent
   }):null;
   const selected=decision?.selected;
   const finalPlan=selected?{...selected.plan,captain:selected.captain,viceCaptain:selected.vice,
     rationale:decision?.reason??selected.plan.rationale}:original;
-  const transferAdvice=selected&&finalPlan?{...baseline,recommended:finalPlan,
+  const transferAdvice=(selected||preflight&&!preflight.ok)&&finalPlan?{...baseline,recommended:finalPlan,
+    wildcard:baseline.wildcard?{...baseline.wildcard,advise:finalPlan.key==="wildcard"}:baseline.wildcard,
+    scenarios:baseline.scenarios.map(x=>x.chip!=="wildcard"?x:{...x,advised:finalPlan.key==="wildcard",verdict:finalPlan.key==="wildcard"?"Wildcard aprovado na comparação conjunta.":"Guarda o Wildcard."}),
     plans:[finalPlan,...baseline.plans.filter(p=>p.key!==finalPlan.key)],
     mediumTerm:deferral?.deferredMoves.length?
       "Se guardares as transferências, a simulação admite "+deferral.freeNextWeek+" livres na próxima jornada. Reavalia preços e minutos antes de avançar.":"Reavalia o calendário e as notícias após a jornada."}:baseline;
@@ -970,34 +1035,6 @@ export default async function Home({
   })();
 
   const isPreseason = scored[0]?.isPreseason ?? true;
-  const bench = orderBench(squad.filter((p) => !starters.includes(p)));
-
-  // ---- chips: Bench Boost, Triple Captain, Free Hit ---------------------
-  // Uses the RECOMMENDED squad when there is one — a Bench Boost is worth
-  // what the bench you will actually field scores, not what today's bench
-  // would have scored before the transfer.
-  // O valor de cada chip em cada jornada do horizonte visível. Reescala
-  // cada jogador pela qualidade do calendário dessa semana — o que capta
-  // exatamente as duas coisas que decidem um chip: brancas (zero jogos) e
-  // duplas (dois).
-  const fh=transferAdvice.scenarios.find(x=>x.chip==="freehit"&&x.available&&x.plan?.feasible&&x.plan.bankAfterM>=0);
-  const allowFH=!!fh?.plan&&!squadState.chips.some(x=>x.name==="freehit"&&x.usedAtEvents.includes(fromEvent-1));
-  function policy(plan:typeof original,proposal?:string){
-    const xi=plan?.xi??starters,reserves=plan?.bench??bench,leader=plan?.captain??decisionCaptain;
-    const projections=projectChipsByEvent(xi,reserves,expectationsByTeamForDisplay,fromEvent,expiry(fromEvent)-fromEvent+1,leader);
-    const recommendations=oneChip(planChips({currentEvent:fromEvent,chips:squadState.chips,xi,bench:reserves,captain:leader,calendar,
-      leagueChips:leagueChipState.available?leagueChipState.summaries:undefined,projections}),fromEvent,plan?.key==="wildcard");
-    const free=recommendations.find(x=>x.chip==="freehit");
-    if(free){
-      if(!allowFH||!fh?.plan){free.verdict="indisponível";free.valueNow=0;free.reason="Sem Free Hit válido nesta jornada."}
-      else{
-       const top=leaders(fh.plan.xi)[0]?.captain??fh.plan.captain;
-       free.valueNow=Math.max(0,fh.plan.xiNextPoints+(top?.expectedPointsNext??0)-(plan?.xiNextPoints??0)-(leader?.expectedPointsNext??0)+(plan?.hitCost??0));
-      }
-    }
-    const dates=fullCalendar({currentEvent:fromEvent,chips:squadState.chips,projections,wildcardAdvised:plan?.key==="wildcard",eliteGaps:eliteMissing.length},recommendations,proposal);
-    return {projections,recommendations,dates};
-  }
   const {projections:chipProjections,recommendations:chipAdvice,dates:chipCalendar}=policy(transferAdvice.recommended,selected?decision?.chip:undefined);
   const modelPolicy=selected?policy(original):{dates:chipCalendar};
   const modelChip=modelPolicy.dates.slots.find(x=>x.event===fromEvent)?.chip??null;
@@ -1039,11 +1076,13 @@ export default async function Home({
   const advisedPlan=temporary?{...temporary,captain:decisionCaptain,viceCaptain:decisionVice,hitCost:0,hits:0}:transferAdvice.recommended;
   const riskMove=advisedPlan?.moves.find(m=>min(m.out)<60&&min(m.out)>0);
   const riskText=riskMove?"Confirma "+riskMove.out.element.web_name+" antes de vender. A previsão é de "+Math.round(min(riskMove.out))+" min. "+(riskMove.out.element.news||"Sem confirmação individual da FPL."):"";
+  const gateReport=decision?.gate;
+  const finalCheck=selected&&gateReport?gateReport.challenger:standardView&&wait&&advisedPlan&&!temporary?evaluate(advisedPlan,wait):null;
   const shadowPlan = selectShadowTransferPlan(transferAdvice.plans);
   const advisedChip = temporary?"freehit":advisedPlan?.key==="wildcard" ? "wildcard" :
     chipAdvice.find(c=>c.verdict==="jogar")?.chip ?? null;
   if (upcomingEvent && mayCaptureBenchmarks && standardView && squadState.available && advisedPlan && lineOf(advisedPlan,advisedChip) && !getFplDataHealth().degraded) {
-    if(control&&baseline.hold)await freezeWeekly({archive:decision?.archive,event:fromEvent,deadline:upcomingEvent.deadline_time,plan:advisedPlan,chip:advisedChip,hold:baseline.hold,model:control,modelChip,ai:!!selected,state:squadState,sources:decision?.sources??[],pool:scored,tokens:decision?.tokens??0}).catch(()=>console.warn("snapshot unavailable"));
+    if(control&&baseline.hold)await freezeWeekly({archive:{...decision?.archive,preflight,finalCheck},event:fromEvent,deadline:upcomingEvent.deadline_time,plan:advisedPlan,chip:advisedChip,hold:baseline.hold,model:control,modelChip,ai:!!selected,state:squadState,sources:decision?.sources??[],pool:scored,tokens:decision?.tokens??0}).catch(()=>console.warn("snapshot unavailable"));
     await recordAdvice(
       {
         event: upcomingEvent.id,
@@ -1202,7 +1241,14 @@ export default async function Home({
               {baseline.hold&&<p>Onze vs. manter · {(advisedPlan.xiNextPoints-baseline.hold.xiNextPoints-advisedPlan.hitCost).toFixed(1)} pts nesta jornada, sem capitão ou chip.</p>}
               {riskText&&!temporary&&<p className="mt-2 text-[#fbe594]">{riskText}</p>}
               {advisedPlan.moves.length>2&&<details><summary>Ver as {advisedPlan.moves.length} trocas</summary>{advisedPlan.moves.map(m=><p key={m.out.element.id}>{m.out.element.web_name} → {m.in.element.web_name}</p>)}</details>}
-              {eligible&&!selected&&<p className="mt-1 text-xs">{decision?.status??"IA indisponível"}</p>}
+              {preflight&&!preflight.ok&&!temporary&&<p className="mt-1 text-xs">Plano inicial rejeitado · {preflight.reason}</p>}
+              {selected&&gateReport&&<p className="mt-1 text-xs">IA · +{gateReport.delta.toFixed(1)} pts estimados face ao modelo · {gateReport.source}</p>}
+              {eligible&&!selected&&!temporary&&<p className="mt-1 text-xs">{gateReport?.reason??decision?.status??"IA indisponível"}</p>}
+              {finalCheck&&<details className="mt-2 text-xs"><summary>Auditoria da decisão</summary>
+                <p>Face a manter · {finalCheck.score.toFixed(1)} pts em cinco jornadas, incluindo a braçadeira desta jornada, penalizações e o valor líquido do chip.</p>
+                {advisedPlan.moves.length>0&&<p>Trocas sem braçadeira nem chip · {finalCheck.gain.toFixed(1)} pts líquidos. Se quem entra render menos 20% e quem sai recuperar minutos · {finalCheck.downside.toFixed(1)} pts.</p>}
+                {gateReport&&!selected&&<p>A IA só altera o plano com evidência relevante, vantagem de pelo menos 1 ponto e melhoria de 0,25 pontos atribuível à nova informação.</p>}
+              </details>}
             </div>}
           </ActionHero>
           {/* ═══ O ONZE. ═══

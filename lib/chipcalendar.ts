@@ -188,6 +188,6 @@ export function fullCalendar(input:Parameters<typeof planChipCalendar>[0],advice
   const chip=item.chip as CalendarSlot["chip"];
   slots.push({chip,label:LABEL[chip],event:item.event,why:chip==="wildcard"?"Reserva provisória. Exige vantagem demonstrável sobre as trocas livres.":chip==="freehit"?"Janela para ausências ou jogos em falta. Rever quando houver alterações.":"Estimativa de "+item.score+" pontos adicionais, sujeita a rotação e alterações do calendário."});
  }
- return {applies:names.length>0,deadlineEvent:end,weeksLeft,slots,
+ return {edge:wc?0:(decisions.find(d=>d.chip===today)?.edge??0),applies:names.length>0,deadlineEvent:end,weeksLeft,slots,
  note:(names.length>slots.length?"Atenção, "+(names.length-slots.length)+" chip(s) sem data. ":"")+names.length+" chips disponíveis para "+weeksLeft+" jornadas até à J"+end+". Reavalia as reservas a cada prazo."};
 }

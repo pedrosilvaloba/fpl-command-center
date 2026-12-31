@@ -89,3 +89,39 @@ const data6=[.1,.1,.1,.4,.4,.4].map(expected_goals=>({minutes:90,expected_goals,
 assert.equal(evidence(data6,3).trend,"Mais ocasiões de finalização");
 assert.equal(evidence(data6.slice(-3),3).trend,"Amostra insuficiente");
 assert.equal(evidence(data6.map(x=>({...x,expected_assists:undefined})),3).last.xA,null);
+import {assessPlan as assessBundle,adjudicate as verdict26,legal as legal26} from "../lib/decisionGate";
+{
+ const players=Array.from({length:15},(_,j)=>({element:{id:j+1,element_type:[1,2,2,2,2,3,3,3,3,4,4,1,2,3,4][j]},expectedPoints:20,expectedPointsNext:4,expectedMinutesNext:80,pPlay:1}));
+ const hold={key:"manter",moves:[],transfers:0,bankAfterM:1,feasible:true,xi:players.slice(0,11),bench:players.slice(11),squad:players,captain:players[9],viceCaptain:players[10],requiredEdge:0,hitCost:0,netGainVsHold:0} as unknown as TransferPlan;
+ const trade=(pts:number)=>{
+ const old=hold.xi[1],incoming={...old,element:{...old.element,id:19},expectedPoints:pts,expectedPointsNext:6};
+ return {...hold,key:"gratuitas" as const,moves:[{out:old,in:incoming}],transfers:1,requiredEdge:2,netGainVsHold:pts-20,
+ squad:hold.squad.map(x=>x===old?incoming:x),xi:hold.xi.map(x=>x===old?incoming:x)} as TransferPlan;
+ };
+ const no={chip:null,edge:0};
+ const model=assessBundle(hold,hold,no,no,1);
+ const good=trade(30),ok=assessBundle(good,hold,no,no,1);
+ assert.equal(model.ok,true);
+ assert.equal(ok.downside,4);
+ assert.equal(ok.score,10);
+ assert.equal(assessBundle(trade(24),hold,no,no,1).ok,false);
+ assert.equal(assessBundle(good,hold,no,{chip:"bboost",edge:12},1).ok,false);
+ assert.equal(assessBundle(good,hold,{chip:"freehit",edge:8},no,1).ok,false);
+ assert.equal(assessBundle(good,hold,{chip:"3xc",edge:2},no,1).score,12);
+ assert.equal(assessBundle({...good,key:"wildcard"},hold,no,no,1).ok,false);
+ assert.equal(assessBundle({...good,key:"com-hit",hitCost:4},hold,no,no,0).score,6);
+ assert.equal(legal26({...good,bankAfterM:-.1},hold,1),false);
+ assert.equal(legal26({...good,viceCaptain:good.captain},hold,1),false);
+ assert.equal(legal26({...good,moves:[{...good.moves[0],out:good.moves[0].in}]},hold,1),false);
+ assert.equal(legal26({...good,xi:good.xi.slice(1)},hold,1),false);
+ const proof=[{id:19,source:"Teste",delta:1}];
+ assert.equal(verdict26(hold,good,model,ok,[],9).accept,false);
+ assert.equal(verdict26(hold,good,model,ok,[{...proof[0],id:5}],9).accept,false);
+ assert.equal(verdict26(hold,good,model,ok,proof,10).accept,false);
+ assert.equal(verdict26(hold,good,model,ok,proof,9).accept,true);
+ assert.equal(verdict26(hold,good,model,{...ok,score:.9},proof,0).accept,false);
+ assert.equal(verdict26(hold,hold,model,model,proof,0).accept,false);
+ const leader={...good,captain:good.xi[1],viceCaptain:good.captain};
+ assert.equal(assessBundle(leader,hold,no,no,1).score,12);
+ console.log("Joint audit: transfers, captain, chip opportunity cost and evidence passed");
+}
