@@ -156,7 +156,7 @@ export const dynamic = "force-dynamic";
 // expiry pays for all of it at once, and Vercel's default function timeout
 // is short enough to cut that off midway. Asking for more headroom costs
 // nothing on a request that finishes early.
-export const maxDuration = 120;
+export const maxDuration = 180;
 
 /**
  * A PÁGINA TINHA ONZE SECÇÕES DE TOPO E NENHUMA HIERARQUIA.

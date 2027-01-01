@@ -114,8 +114,11 @@ export async function liveCall<T>(job:Job<T>){
  };
  const previous=await read();
  if(previous)return previous;
+ // Keep the lock alive for a full response plus Redis writes. The daily
+ // quota and per-window reservation rules are shared by both roles.
+ const seconds=job.role==="analyst"?80:60;
  const lock=prefix+":lock",owner=randomUUID(),pause=prefix+":pause";
- if(!await db.set(lock,owner,{nx:true,ex:55})){
+ if(!await db.set(lock,owner,{nx:true,ex:seconds+15})){
    for(const delay of [1200,2400,4800,6000]){
      await new Promise(resolve=>setTimeout(resolve,delay));
      const saved=await read();
@@ -145,8 +148,8 @@ export async function liveCall<T>(job:Job<T>){
    }
    if(ok!==1)return quotaNotice(now,ok===-1,job.end);
    const response=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",cache:"no-store",
-    signal:AbortSignal.timeout(38000),headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
-    body:JSON.stringify({model:"gpt-6-luna",store:false,reasoning_effort:"medium",max_completion_tokens:job.role==="judge"?2600:4400,
+    signal:AbortSignal.timeout(seconds*1000),headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+    body:JSON.stringify({model:"gpt-6-luna",store:false,reasoning_effort:"medium",max_completion_tokens:job.role==="judge"?6000:10800,
      messages:[{role:"system",content:job.system},{role:"user",content:JSON.stringify(job.data)}],
      response_format:{type:"json_schema",json_schema:{name:job.role,strict:true,schema:job.schema}}})});
    if(!response.ok){
@@ -156,7 +159,11 @@ export async function liveCall<T>(job:Job<T>){
    }
    const payload=await response.json();
    const first=payload.choices?.[0];
-   if(first?.finish_reason!=="stop"||first.message?.refusal||!first.message?.content)return await stop("Parecer incompleto");
+   if(first?.finish_reason!=="stop"||first.message?.refusal||!first.message?.content){
+     const clipped=first?.finish_reason==="length";
+     console.warn("weekly-forecast",job.role,clipped?"length":"incomplete");
+     return await stop(clipped?"Parecer incompleto por limite de resposta":"Parecer incompleto");
+   }
    const answer=job.read(JSON.parse(first.message.content));
    if(!answer)return await stop("Parecer inválido");
    if(Date.now()>=job.end)return "Prazo encerrado";
