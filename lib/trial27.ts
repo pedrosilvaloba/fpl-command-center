@@ -19,7 +19,7 @@ import {profile} from "./football";
 import {evidence} from "./roleEvidence";
 
 export const tag="fpl:strategy:27:trial1:";
-export const cap=36;
+export const cap=37;
 const compareKey=(g:number)=>"fpl:duel:26:v1:"+g;
 const at=(g:number)=>tag+g;
 const year=31536000;
