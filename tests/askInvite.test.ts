@@ -5,6 +5,8 @@ import { issueInvite, pairSeconds, redeemInvite, transferSeconds } from "../lib/
 import {carry,lastKey,receive,resume,saveLast,scopeFor} from "../lib/askResume";
 import type {AskSnapshot} from "../lib/askSnapshot";
 import type {getRedis} from "../lib/kv";
+import {approve,claim,connectDevice,cookieSeconds,pendingSeconds,pickupSeconds,waiting} from "../lib/askDevice";
+import {deviceSession,hash,nonce} from "../lib/askSession";
 
 const now = 1800000000;
 const lifetime = 180 * 86400;
@@ -138,4 +140,44 @@ test("só uma transferência explícita leva a última resposta, com nova conver
   assert.deepEqual(cache.get(scopeFor(to,"new")+"memory:"+turn?.answer.thread),item.memory);
   cache.set(lastKey(to),{...item,until:Date.now()-1});
   assert.equal(await resume(db,to,event as AskSnapshot,"old"),null);
+});
+
+test("um pedido sobrevive à recarga e a aprovação mantém uma janela própria de 24 horas",async()=>{
+  const owner=nonce(),session=deviceSession(owner);
+  let pending="",until=0,granted=false,grantedUntil=0;
+  let clock=Date.now();
+  const db={
+    zscore:async(_key:string,id:string)=>pending===id?until:null,
+    get:async(key:string)=>granted&&grantedUntil>clock&&key.endsWith(pending)?session.key:null,
+    eval:async(code:string,keys:string[],args:(string|number)[])=>{
+      if(keys.length===1){
+        pending=String(args[0]);until=Number(args[1]);
+        return 1;
+      }
+      if(code.includes("ZSCORE")){
+        assert.match(code,/EX",ARGV\[5\]/);
+        assert.equal(args[3],pendingSeconds*1000);
+        assert.equal(args[4],pickupSeconds);
+        if(session.key!==keys[1]||pending!==args[1]||until<=clock||granted)return 0;
+        granted=true;grantedUntil=clock+Number(args[4])*1000;until=0;return 1;
+      }
+      if(!granted||keys[1]!==session.key||args[0]!==session.stamp)return 0;
+      granted=false;return 1;
+    }
+  } as unknown as StoreType;
+  const request=await connectDevice(db);
+  assert.equal(pending,hash(request.secret));
+  assert.deepEqual(await waiting(db,request.secret),{phrase:request.phrase,until:request.until});
+  assert.equal(await waiting(db,nonce()),undefined);
+  assert.equal(await claim(db,request.secret),undefined);
+  assert.equal(await approve(db,pending,nonce()),false);
+  clock=request.until-10;
+  assert.ok(await approve(db,pending,owner));
+  assert.equal(await approve(db,pending,owner),false);
+  assert.equal(await waiting(db,request.secret),undefined);
+  clock+=23*3600000;
+  assert.ok(cookieSeconds>=pendingSeconds+pickupSeconds);
+  assert.equal(await claim(db,nonce()),undefined);
+  assert.ok(await claim(db,request.secret));
+  assert.equal(await claim(db,request.secret),undefined);
 });

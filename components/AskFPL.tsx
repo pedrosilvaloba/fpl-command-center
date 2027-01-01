@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { AskConfig, AskAnswer } from "@/lib/askTypes";
 import { suggestPlayers, type AskPlayer } from "@/lib/askPlayers";
 
@@ -141,7 +141,21 @@ function Conversation({ config }: { config: AskConfig }) {
   const [devices, setDevices] = useState<Device[]>([]);
   const [notice, setNotice] = useState("");
   const draftKey = "fpl-draft-" + config.event;
+  const queuedKey = draftKey + "-send";
   const restored = useRef(false);
+  const [queued,setQueued] = useState(false);
+  function cancelQueued() {
+    try { sessionStorage.removeItem(queuedKey); } catch {}
+    setQueued(false);
+  }
+  function queueQuestion(q:Question) {
+    if(q.thread || /#ativar=|[a-f0-9]{48}|sk-[a-zA-Z0-9_-]{18}/i.test(q.question)||/^[a-z0-9]{16}$/i.test(codeChars(q.question)))return;
+    try {
+      sessionStorage.setItem(queuedKey,JSON.stringify({question:q.question,ids:q.selected,hit:q.allowHit,
+        until:Math.min(Date.now()+2700000, Date.parse(config.deadline))}));
+      setQueued(true);
+    } catch {}
+  }
   const lock = useRef(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   const answerBox = useRef<HTMLDivElement>(null);
@@ -153,6 +167,7 @@ function Conversation({ config }: { config: AskConfig }) {
   function focusEditor() { requestAnimationFrame(() => editor.current?.focus()); }
   function forgetDraft() {
     try { sessionStorage.removeItem(draftKey); } catch {}
+    cancelQueued();
   }
   useEffect(() => {
     try {
@@ -160,12 +175,16 @@ function Conversation({ config }: { config: AskConfig }) {
       if (item && Date.now() < item.until && typeof item.question === "string" && Array.isArray(item.ids)) {
         const timer = window.setTimeout(()=>{
           setDraft(item.question.slice(0,600)); setAllowHit(item.hit === true);
+          try {
+            const saved=JSON.parse(sessionStorage.getItem(queuedKey)||"null");
+            setQueued(!!saved&&saved.until>Date.now()&&saved.question===item.question.trim());
+          } catch {}
           setSelected(config.players.filter(p=>item.ids.includes(p.id)).slice(0,4));
         },0);
         return ()=>window.clearTimeout(timer);
       }
     } catch {}
-  }, [config.players,draftKey]);
+  }, [config.players,draftKey,queuedKey]);
   useEffect(() => {
     if (!draft.trim() || /#ativar=|[a-f0-9]{48}|sk-[a-zA-Z0-9_-]{18}/i.test(draft) || /^[a-z0-9]{16}$/i.test(codeChars(draft))) return;
     try {
@@ -188,61 +207,78 @@ function Conversation({ config }: { config: AskConfig }) {
     const timer = window.setTimeout(() => setPair(null), Math.max(0, pair.until - Date.now()));
     return () => window.clearTimeout(timer);
   }, [pair]);
+  // Only resume a submission rejected before inference, never an edited
+  // draft, an unanswered timeout or a follow-up from a different session.
+  const resumeSubmission=useEffectEvent(()=>{
+    if(!queued||!unlocked||lock.current||!draft.trim()||document.visibilityState==="hidden")return;
+    try {
+      const q=JSON.parse(sessionStorage.getItem(queuedKey)||"null");
+      cancelQueued();
+      if(!q||Date.now()>=q.until||q.question!==draft.trim()||q.hit!==allowHit||
+        !Array.isArray(q.ids)||q.ids.length!==selected.length||selected.some(p=>!q.ids.includes(p.id)))return;
+      void send({question:q.question,selected:q.ids,allowHit:q.hit});
+    } catch {cancelQueued();}
+  });
+  useEffect(()=>{
+    const resume=()=>resumeSubmission();
+    const timer=window.setTimeout(resume,0);
+    document.addEventListener("visibilitychange",resume);
+    return ()=>{window.clearTimeout(timer);document.removeEventListener("visibilitychange",resume);};
+  },[queued,unlocked,draft,selected,allowHit,busy]);
+  const pendingUntil=pending?.until;
   useEffect(() => {
-    let ignore = false;
+    let ignore = false,checking=false;
     async function check() {
-      if (lock.current || document.visibilityState === "hidden") return;
+      if (ignore||checking||lock.current || document.visibilityState === "hidden") return;
+      checking=true;
       const current = ++generation.current;
-      const session = await post({session:true}).catch(()=>null);
-      if (ignore || current !== generation.current || !session) return;
-      setUnlocked(session.active === true);
-      if (!session.active) {
-        setPair(null); setTurns([]); setClarify(null); setDevices([]); restored.current = false;
-        return;
-      }
-      setPending(null); setCode("");
-      const [list,saved] = await Promise.all([
-        post({devices:true}).catch(()=>null),
-        restored.current ? null : post({resume:true,snapshot:config.snapshot}).catch(()=>null)
-      ]);
-      if(ignore || current !== generation.current)return;
-      if(Array.isArray(list?.devices))setDevices(list.devices);
-      if(saved) {
-        restored.current = true;
-        if(saved.last?.answer?.thread)setTurns(old=>old.length?old:[saved.last]);
-      }
+      try{
+        const session = await post({session:true}).catch(()=>null);
+        if (ignore || current !== generation.current || !session) return;
+        if(session.activated){
+          const confirmed=await post({session:true}).catch(()=>null);
+          if(ignore||current!==generation.current)return;
+          if(!confirmed?.active){setError("Não foi possível guardar a sessão neste navegador.");return;}
+          setError("");setNotice("Dispositivo ligado.");
+        }
+        setUnlocked(session.active === true);
+        if (!session.active) {
+          setPending(session.pending??null);
+          setPair(null); setTurns([]); setClarify(null); setDevices([]); restored.current = false;
+          return;
+        }
+        setPending(null); setCode("");
+        const [list,saved] = await Promise.all([
+          post({devices:true}).catch(()=>null),
+          restored.current ? null : post({resume:true,snapshot:config.snapshot}).catch(()=>null)
+        ]);
+        if(ignore || current !== generation.current)return;
+        if(Array.isArray(list?.devices))setDevices(list.devices);
+        if(saved) {
+          restored.current = true;
+          if(saved.last?.answer?.thread)setTurns(old=>old.length?old:[saved.last]);
+        }
+      }finally{checking=false;}
     }
     void check();
+    const timer=pendingUntil&&!unlocked?window.setInterval(check,5000):null;
     window.addEventListener("focus", check);
     window.addEventListener("pageshow", check);
     document.addEventListener("visibilitychange", check);
     return () => {
       ignore = true;
+      if(timer!==null)window.clearInterval(timer);
       window.removeEventListener("focus", check);
       window.removeEventListener("pageshow", check);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [config.snapshot,unlocked]);
-  useEffect(()=>{
-    if(!pending||unlocked)return;
-    let ignore=false,checking=false;
-    const poll=async()=>{
-      if(ignore||checking||lock.current||document.visibilityState==="hidden")return;
-      if(Date.now()>=pending.until){setPending(null);setError("O pedido expirou. Podes pedir novamente.");return;}
-      checking=true;
-      const result=await post({claim:true}).catch(()=>null);
-      checking=false;
-      if(!ignore&&(result?.ok||result?.active)){
-        setUnlocked(true);setPending(null);setError("");setNotice("Dispositivo ligado. Já podes perguntar.");
-      }
-    };
-    const timer=window.setInterval(poll,3000);
-    document.addEventListener("visibilitychange",poll);
-    return ()=>{ignore=true;window.clearInterval(timer);document.removeEventListener("visibilitychange",poll);};
-  },[pending,unlocked]);
+  }, [config.snapshot,unlocked,pendingUntil]);
   async function connect(){
     const result=await post({connect:true});
-    if(result.active){setUnlocked(true);return;}
+    if(result.active){
+      if(result.activated&&!(await post({session:true})).active)throw new Error("Não foi possível guardar a sessão neste navegador.");
+      setUnlocked(true);setPending(null);return;
+    }
     setPending({phrase:result.phrase,until:result.until});
   }
   async function approveDevice(device:Device){
@@ -294,6 +330,7 @@ function Conversation({ config }: { config: AskConfig }) {
         if(!(await post({session:true})).active)throw new Error("Verifica se o navegador permite cookies.");
         setUnlocked(true); setCode(""); focusEditor(); return;
       }
+      cancelQueued();
       // Only the server can decide whether this window has an active session.
       setBusy("A analisar a tua equipa…");
       const answer: AskAnswer = await post({ snapshot: config.snapshot, ...request });
@@ -315,7 +352,8 @@ function Conversation({ config }: { config: AskConfig }) {
         if (e.status === 401) {
           expired();
           if(typeof request!=="string"){
-            if(!pending)await connect().catch(()=>setError("Abre a ligação privada para entrar. O rascunho fica aqui."));
+            queueQuestion(request);
+            await connect().catch(()=>{cancelQueued();setError("Não foi possível ligar o dispositivo. O rascunho fica aqui.");});
             return;
           }
         }
@@ -326,7 +364,7 @@ function Conversation({ config }: { config: AskConfig }) {
   }
   function selectPlayer(p: AskPlayer) {
     if (selected.length >= 4) return;
-    setSelected([...selected, p]); setSearch(null); focusEditor();
+    cancelQueued(); setSelected([...selected, p]); setSearch(null); focusEditor();
   }
   const name = selected.map(p => p.name).join(" e ");
   const example = selected.length ? (selected.every(p => !p.owned)
@@ -349,9 +387,10 @@ function Conversation({ config }: { config: AskConfig }) {
     </div>}
     {!unlocked&&<div className="text-xs leading-relaxed">
       {pending?<div className="space-y-1 rounded-lg border border-border p-3" role="status">
-        <p>A tua pergunta fica aqui. Abre a ligação privada e aprova este pedido na conversa.</p>
+        <p>Autoriza este dispositivo uma vez numa janela com acesso à conversa.</p>
         <strong className="block text-base">{pending.phrase}</strong>
-        <p>Volta aqui até às {date(pending.until)}. O acesso é verificado automaticamente.</p>
+        <p>Aprova até {date(pending.until)}. Depois tens 24 horas para voltar, mesmo que feches a app.</p>
+        {queued&&<p>A pergunta segue automaticamente se voltares dentro de 45 minutos e antes do fecho. <button type="button" className={link} onClick={cancelQueued}>Cancelar envio</button></p>}
       </div>:<p>Abre a ligação privada para entrar diretamente. Se usas o ícone no iPhone, podes <button type="button" className={link} disabled={!!busy} onClick={()=>send("connect")}>ligar este dispositivo</button>.</p>}
       <details>
         <summary className="cursor-pointer py-1 font-semibold">Recuperar acesso</summary>
@@ -415,11 +454,11 @@ function Conversation({ config }: { config: AskConfig }) {
         {example && !draft && <button type="button" className={button + " text-left"} onClick={() => { setDraft(example.slice(0, 600)); focusEditor(); }}>{example}</button>}
         {!!selected.length && <div className="flex flex-wrap gap-1.5">
           {selected.map(p => <button key={p.id} type="button" className={button + " text-accent"} aria-label={"Remover " + p.full}
-            onClick={() => setSelected(selected.filter(x => x.id !== p.id))}>{p.name} · {p.club} ×</button>)}
+            onClick={() => {cancelQueued();setSelected(selected.filter(x => x.id !== p.id));}}>{p.name} · {p.club} ×</button>)}
         </div>}
         <textarea ref={editor} className={input + " block resize-y"} rows={2} maxLength={600} value={draft}
           aria-label="Pergunta sobre a equipa" placeholder={last ? "Queres comparar com outra opção?" : "Quero meter …, o que achas?"}
-          onChange={e => { if (!e.target.value.trim()) forgetDraft(); setDraft(e.target.value); }} onKeyDown={e => {
+          onChange={e => { cancelQueued(); if (!e.target.value.trim()) forgetDraft(); setDraft(e.target.value); }} onKeyDown={e => {
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
               e.preventDefault(); e.currentTarget.form?.requestSubmit();
             }
@@ -431,7 +470,7 @@ function Conversation({ config }: { config: AskConfig }) {
               setSearch(""); setCursor(0); requestAnimationFrame(() => searchBox.current?.focus());
             }}>{search === null ? "+ Jogador" : "Fechar pesquisa"}</button>
           <label className="flex min-h-9 cursor-pointer items-center gap-2 text-xs">
-            <input type="checkbox" className="size-4 accent-accent" checked={allowHit} onChange={e => setAllowHit(e.target.checked)} />
+            <input type="checkbox" className="size-4 accent-accent" checked={allowHit} onChange={e => {cancelQueued();setAllowHit(e.target.checked);}} />
             Simular também −4 pts
           </label>
           <button type="submit" className={primary + " ml-auto"} disabled={!draft.trim() || !!busy}>Perguntar</button>

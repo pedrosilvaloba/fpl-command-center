@@ -4,7 +4,7 @@ import {Busy,askProvider} from "@/lib/askProvider";
 import {unlockReview} from "@/lib/liveReview";
 import {askCookie,authenticated,configured,deviceSession,enroll,hash,lifetime,limit,nonce,stateKey,validCode} from "@/lib/askSession";
 import {issueInvite,pairSeconds,transferSeconds,redeemInvite} from "@/lib/askInvite";
-import {approve,claim,connectDevice,pendingCookie,pendingSeconds,requests} from "@/lib/askDevice";
+import {approve,claim,connectDevice,pendingCookie,cookieSeconds,requests,waiting} from "@/lib/askDevice";
 import {carry,lastKey,receive,resume,saveLast,scopeFor} from "@/lib/askResume";
 import {readSource,readySource} from "@/lib/askSnapshot";
 import {consult} from "@/lib/askCoach";
@@ -16,8 +16,9 @@ export const maxDuration=120;
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{
  "Cache-Control":"private, no-store, max-age=0","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"
 }});
-function access(value:string){
- const res=reply({ok:true});
+function access(value:string,activated=false){
+ const res=reply(activated?{ok:true,active:true,activated:true}:{ok:true});
+ res.cookies.set(pendingCookie,"",{httpOnly:true,secure:true,sameSite:"strict",path:"/",maxAge:0});
  res.cookies.set(askCookie,value,{httpOnly:true,secure:true,sameSite:"strict",path:"/",maxAge:value?lifetime:0});
  return res;
 }
@@ -116,25 +117,26 @@ export async function POST(req:NextRequest){
     if(token&&/^[a-f0-9]{48}$/.test(token))await db.del(stateKey(token),lastKey(token));
     return access("");
   }
-  if(body.session===true)return reply({active:await authenticated(token)});
+  if(body.session===true||body.claim===true||body.connect===true){
+    if(await authenticated(token))return reply({active:true});
+    const secret=req.cookies.get(pendingCookie)?.value;
+    if(secret){
+      // An approved device can be recovered after Safari or the PWA has
+      // suspended, reloaded or discarded the page, without a second request.
+      const next=await claim(db,secret);
+      if(next)return access(next,true);
+      const pending=await waiting(db,secret);
+      if(pending)return reply({active:false,pending,...pending});
+    }
+    if(body.connect!==true)return reply({active:false});
+  }
   const ip=(req.headers.get("x-vercel-forwarded-for")??req.headers.get("x-forwarded-for")??"unknown").split(",")[0].trim();
   if(body.connect===true){
-    if(await authenticated(token))return reply({active:true});
     if(!await limit("connect:"+hash(ip),5,300)||!await limit("connect-all",20,300))
       return fail("Há vários pedidos de ligação. Tenta novamente dentro de cinco minutos.",429);
     const pending=await connectDevice(db);
     const res=reply({phrase:pending.phrase,until:pending.until});
-    res.cookies.set(pendingCookie,pending.secret,{httpOnly:true,secure:true,sameSite:"strict",path:"/",maxAge:pendingSeconds});
-    return res;
-  }
-  if(body.claim===true){
-    if(await authenticated(token))return reply({active:true});
-    const pending=req.cookies.get(pendingCookie)?.value;
-    if(!pending)return fail("A ligação expirou. Pede uma nova ligação neste dispositivo.",409);
-    const next=await claim(db,pending);
-    if(!next)return reply({active:false});
-    const res=access(next);
-    res.cookies.set(pendingCookie,"",{httpOnly:true,secure:true,sameSite:"strict",path:"/",maxAge:0});
+    res.cookies.set(pendingCookie,pending.secret,{httpOnly:true,secure:true,sameSite:"strict",path:"/",maxAge:cookieSeconds});
     return res;
   }
   // Verify cookie storage before consuming a one-use link. This cookie never
