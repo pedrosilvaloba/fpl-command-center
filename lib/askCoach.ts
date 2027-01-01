@@ -95,6 +95,16 @@ export async function consult(s:AskSnapshot,i:Input,previous:Turn[],call:Provide
    return clarify(intent?.clarify||"Indica o jogador e o que gostavas de testar.",options??[]);
  }
  const own=new Set(s.state.owned.map(p=>p.elementId));
+ const normalized=i.question.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+ const requested=mentioned.filter(k=>!own.has(k));
+ const single=/\b(?:(?:so|apenas|somente|unicamente) (?:(?:a|uma|1|esta|essa) )?(?:troca|transferencia|comprar|contratar|meter|trazer)|(?:uma unica|uma so|so uma|apenas uma) (?:troca|transferencia))\b/.test(normalized);
+ const oneTarget=single&&requested.length===1&&intent.mode!=="comparar"?requested[0]:undefined;
+ if(oneTarget!==undefined){
+   // The weekly plan may display an arbitrary same-position pairing.
+   // Preserve requested constraints, not a sale inferred from that pairing.
+   intent.mode="transferir";intent.buy=[oneTarget];intent.focus=mentioned.slice(0,4);
+   intent.sell=intent.sell.filter(k=>mentioned.includes(k)||memory.at(-1)?.sell.includes(k));
+ }
  if(!intent.focus.length)intent.focus=mentioned.slice(0,4);
  // No new unmentioned player may silently replace a user's target.
  if(intent.mode==="transferir"&&mentioned.some(k=>!own.has(k))&&!intent.buy.length&&!intent.sell.some(k=>!own.has(k))){
@@ -108,10 +118,13 @@ export async function consult(s:AskSnapshot,i:Input,previous:Turn[],call:Provide
  }
  if(!mentioned.every(k=>[...intent.focus,...intent.buy,...intent.sell,...intent.keep].includes(k)))
    return clarify("Queres comparar estes jogadores ou incluí-los na mesma equipa?");
- const {facts,legal,plans,sources,cards,notes,focus}=analyse(s,intent,i.allowHit);
+ const {facts,legal,plans,sources,cards,notes,focus}=analyse(s,intent,i.allowHit,oneTarget);
+ const direct=oneTarget===undefined?[]:facts.opcoes.filter(o=>o.apto&&o.trocasPorId.length===1&&o.trocasPorId[0][1]===oneTarget)
+   .map(o=>({troca:o.moves[0],livresDepois:s.event<38?o.nextFT:null,saldo:o.bank,penalizacao:o.hit}));
  const allowed=[-1,...legal];
  const format=schema({headline:str,text:str,counter:str,watch:str,follow:str,pick:{type:"integer",enum:allowed},refs:numbers});
- const data={...context,pedido:intent,factos:facts,fontesPermitidas:sources.map((_,j)=>j+1)};
+ const data={...context,pedido:intent,factos:facts,
+   ...(oneTarget===undefined?{}:{umaUnicaTroca:{entrada:oneTarget,opcoesValidadas:direct}}),fontesPermitidas:sources.map((_,j)=>j+1)};
  const validate=(v:unknown)=>{
     const parsed=parseAdvice(v,allowed,sources.length);
     if(!parsed||!agrees(parsed,plans))return null;
@@ -122,9 +135,10 @@ export async function consult(s:AskSnapshot,i:Input,previous:Turn[],call:Provide
  };
  const benchNote=" Em impactoBanco, starts são as jornadas futuras em que o reforço entraria no onze de fantasy, não confirmações de titularidade no clube. Para uma compra no banco, compara o mesmo onze agora e a alternativa de manter o jogador indicado em keep. horizons mede o ganho acumulado de comprar face a manter esse jogador durante TODO o período, não face a comprar na próxima jornada. A menos de substituição automática, não há pontos do banco esta semana sem Bench Boost. Se puderes comprar depois ao mesmo preço, sem penalização e sem outras mudanças, o plantel futuro será igual. Não atribuas ao reforço o ganho de todo o plano.";
  const extra=facts.opcoes.some(o=>o.impactoBanco.length)?benchNote:"";
- const first=await request("analyst",guidelines+consistent+extra,data,format,validate);
+ const singleNote=oneTarget===undefined?"":" O pedido é de UMA ÚNICA troca. Usa umaUnicaTroca.opcoesValidadas para o cenário pedido. Se existir uma opção, indica explicitamente a saída viável e o saldo de livres na jornada seguinte se aplicável. As trocasSugeridasDaApp são um conjunto e não obrigam a manter o emparelhamento exibido. Nunca substituas uma troca por duas. Se nenhuma for possível, explica a restrição e não inventes uma venda.";
+ const first=await request("analyst",guidelines+consistent+extra+singleNote,data,format,validate);
  if(!first)throw Error("resposta inválida");
- const checked=await request("review",review+consistent+extra,{...data,parecer:first},format,validate).catch(()=>null);
+ const checked=await request("review",review+consistent+extra+singleNote,{...data,parecer:first},format,validate).catch(()=>null);
  const decision=checked??first;
  const {refs:citations,...body}=decision;
  const answer:AskAnswer={...base(s,i),...body,plans,players:cards,reviewed:!!checked,

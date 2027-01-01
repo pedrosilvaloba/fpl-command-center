@@ -47,7 +47,7 @@ function forceStart(base:TransferPlan,k:number,asCaptain:boolean){
  return {...base,xi,bench,captain,viceCaptain:vice,xiNextPoints:rnd(total(xi,xp)),xiWindowPoints:rnd(total(xi,v=>v.expectedPoints))};
 }
 
-export function analyse(s:AskSnapshot,intent:Intent,allowHit:boolean){
+export function analyse(s:AskSnapshot,intent:Intent,allowHit:boolean,oneTarget?:number){
  const book=directory(s),by=new Map(s.pool.map(p=>[id(p),p]));
  const own=new Set(s.state.owned.map(p=>p.elementId));
  const focus=[...new Set([...intent.focus,...intent.buy,...intent.sell,...intent.keep])];
@@ -55,6 +55,8 @@ export function analyse(s:AskSnapshot,intent:Intent,allowHit:boolean){
  const lens=leagueLens(s.rivals,s.event);
  const notes:string[]=[];
  const add=(p:TransferPlan,label:string,chip:string|null=null)=>{
+  if(oneTarget!==undefined&&p!==s.hold&&(chip||p.moves.length!==1||id(p.moves[0].in)!==oneTarget||
+      intent.sell.some(k=>k!==id(p.moves[0].out))))return;
   if(!lineOf(p,chip)||p.hitCost>(allowHit?4:0)||p.bankAfterM<0)return;
   if(intent.keep.some(k=>own.has(k)&&!p.squad.some(x=>id(x)===k)))return;
    if(p.moves.some(m=>!own.has(id(m.out))||own.has(id(m.in))))return;
@@ -69,7 +71,9 @@ export function analyse(s:AskSnapshot,intent:Intent,allowHit:boolean){
  if(!s.chip&&s.plan.moves.length){
    const prices=new Map(s.state.owned.map(p=>[p.elementId,p.sellingPriceM]));
    for(const b of benchImpact(s.plan,s.hold,s.state,s.run?.event===s.event?s.run:undefined)){
-     if(!b.alternative||!focus.includes(b.id))continue;
+     // Pairing two sales with two purchases for display doesn't require a
+     // specific sale when the manager wants just one of the purchases.
+     if(!b.alternative||(!focus.includes(b.id)&&!s.plan.moves.some(m=>focus.includes(id(m.in)))))continue;
      for(const a of [b.alternative,...(b.other??[])]){
        const keep=s.hold.squad.find(x=>id(x)===a.keepId);
        if(!keep)continue;
@@ -92,7 +96,8 @@ export function analyse(s:AskSnapshot,intent:Intent,allowHit:boolean){
  const request=(buy:number[])=>{
    const r=askPlans(s.pool,s.state,s.event,{buy,sell:intent.sell,keep:intent.keep,allowHit});
    const target=buy.map(k=>name(by.get(k)!)).join(" + ");
-   notes.push([target,r.reason].filter(Boolean).join(" · "));
+   if(oneTarget===undefined||!r.plans.length||r.plans.some(p=>p.moves.length===1))
+     notes.push([target,r.reason].filter(Boolean).join(" · "));
    for(const p of r.plans)add(p,[target,p.label].filter(Boolean).join(" · "));
  };
  if(intent.mode==="comparar"){
@@ -106,6 +111,8 @@ export function analyse(s:AskSnapshot,intent:Intent,allowHit:boolean){
      else notes.push(name(by.get(k)!)+" sem projeção válida para o onze.");
    }
  }
+ if(oneTarget!==undefined&&!choices.some(c=>c.p.moves.length===1))
+   notes.push("Não foi validada uma troca direta para este jogador com as restrições pedidas.");
  const involved=[...new Set([...focus,...choices.flatMap(c=>c.p.moves.flatMap(m=>[id(m.in),id(m.out)])),
    ...choices.flatMap(c=>c.p.squad.map(id)),...own])];
  const sources:{title:string;url:string}[]=[];

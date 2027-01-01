@@ -123,3 +123,26 @@ test("não atribui pontos de futuro sem calendário íntegro nem confunde chips 
   state.owned[3].sellingPriceM=NaN;
   assert.deepEqual(benchImpact(plan,hold,state,run),[]);
 });
+
+test("no seguimento, só Vuskovic permite escolher Timber sem obrigar à segunda transferência",async()=>{
+ const {plan,hold,state,run,pool}=setup();
+ const s:AskSnapshot={team:"1",event:19,previous:18,deadline:"2027-01-01T18:30:00Z",
+   at:Date.parse("2027-01-01T12:00:00Z"),plan,hold,state,run,pool,chip:null,calendar:[],elite:null,rivals:[]};
+ const provider:Provider=async(phase,system,context)=>{
+   if(phase==="intent")return {mode:"transferir",focus:[17],buy:[17],sell:[4],keep:[],clarify:""};
+   const {factos,umaUnicaTroca} = context as {factos:ReturnType<typeof analyse>["facts"],umaUnicaTroca:{opcoesValidadas:{livresDepois:number}[]}};
+   assert.ok(factos.opcoes.every(o=>o.trocasPorId.length<=1));
+   const one=factos.opcoes.find(o=>o.trocasPorId.some(([a,b])=>a===3&&b===17))!;
+   assert.equal(one.nextFT,3);
+   assert.ok(umaUnicaTroca.opcoesValidadas.length);
+   assert.ok(umaUnicaTroca.opcoesValidadas.every(o=>o.livresDepois===3));
+   assert.match(system,/UMA ÚNICA troca/);
+   return {pick:one.indice,headline:"Três livres",text:"Apenas Timber por Vuskovic.",
+     counter:"Risco de rotação.",watch:"Confirma os onzes.",follow:"E o capitão?",refs:[]};
+ };
+ const {answer}=await consult(s,{question:"E se fizer só a troca para Vuskovic, quantas transferências livres fico a ter na próxima jornada?",
+   selected:[],thread:"abc",allowHit:false},[{focus:[16],buy:[],sell:[],keep:[],moves:[],pairs:[[3,17]],
+     answer:"Adia Silva.",question:"E se esperar?"}],provider);
+ assert.equal(answer.reviewed,true);
+ assert.deepEqual(answer.plans[answer.pick].moves,["Timber → Vuskovic"]);
+});
