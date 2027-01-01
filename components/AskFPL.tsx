@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AskConfig, AskAnswer } from "@/lib/askTypes";
 import { suggestPlayers, type AskPlayer } from "@/lib/askPlayers";
 
@@ -16,6 +16,20 @@ const lisbon = new Intl.DateTimeFormat("pt-PT", {
 });
 const date = (value: string | number) => lisbon.format(new Date(value));
 const codeChars = (s: string) => s.replace(/[\s-]/g, "");
+const activationPath = "/api/ask#ativar=";
+type Pair = { url: string; until: number };
+type Action = Question | "logout" | "activate" | "pair" | "check";
+async function post(body: object) {
+  const response = await fetch("/api/ask", {
+    method: "POST", cache: "no-store", credentials: "same-origin", redirect: "error",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data || data.error) {
+    throw Object.assign(new Error(data?.error || "Não foi possível concluir o pedido. Tenta novamente."), { status: response.status });
+  }
+  return data;
+}
 const input = "w-full min-w-0 rounded-lg border border-border-strong bg-surface px-3 py-2 text-base text-text placeholder:text-text-muted focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25";
 const button = "min-h-10 cursor-pointer rounded-lg border border-border-strong bg-surface px-3 py-2 text-xs font-semibold hover:border-accent disabled:cursor-not-allowed disabled:opacity-50";
 const primary = "min-h-11 cursor-pointer rounded-lg bg-accent-vivid px-4 py-2 text-sm font-bold text-accent-contrast disabled:cursor-not-allowed disabled:opacity-50";
@@ -33,6 +47,15 @@ function Scenario({ plan, event }: { plan: Plan; event: number }) {
       {plan.worst != null && <span>Cenário adverso ({horizon} J) <b>{points(plan.worst)}</b></span>}
     </div>
     <p>Capitão <b>{plan.captain}</b> · Vice <b>{plan.vice}</b></p>
+    {plan.estrategia&&<details>
+      <summary className="cursor-pointer py-1 font-semibold">Calendário e liga privada</summary>
+      <p>Face a manter, com capitão e sem chip, escolhendo de novo o onze nas jornadas seguintes.</p>
+      <p>{plan.estrategia.horizontes.map(h=>h.jornadas+" J "+points(h.ganho)).join(" · ")}</p>
+      {plan.estrategia.liga.sharedXI===null?<p>Sem amostra suficiente dos rivais próximos.</p>:<p>
+        Em média, {plan.estrategia.liga.sharedXI.toLocaleString("pt-PT",{maximumFractionDigits:1})} titulares em comum com os rivais próximos.
+        {plan.estrategia.liga.captainPct!==null&&<> {plan.estrategia.liga.captainPct.toLocaleString("pt-PT")}% escolheram {plan.captain} como capitão na jornada anterior.</>}
+      </p>}
+    </details>}
     <details>
       <summary className="cursor-pointer py-1 font-semibold">Onze e ordem do banco</summary>
       <p className="my-1">{plan.xi.join(" · ")}</p>
@@ -106,8 +129,9 @@ function Conversation({ config }: { config: AskConfig }) {
   const [allowHit, setAllowHit] = useState(false);
   const [search, setSearch] = useState<string | null>(null);
   const [cursor, setCursor] = useState(0);
-  const [pending, setPending] = useState<Question | null>(null);
   const [code, setCode] = useState("");
+  const [pair, setPair] = useState<Pair | null>(null);
+  const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
@@ -115,37 +139,47 @@ function Conversation({ config }: { config: AskConfig }) {
   const editor = useRef<HTMLTextAreaElement>(null);
   const answerBox = useRef<HTMLDivElement>(null);
   const searchBox = useRef<HTMLInputElement>(null);
-  const pin = useRef<HTMLInputElement>(null);
+  const accessBox = useRef<HTMLDivElement>(null);
+  const generation = useRef(0);
   const last = turns.at(-1);
   const matches = useMemo(() => search ? suggestPlayers(search, config.players).filter(p =>
     !selected.some(s => s.id === p.id)) : [], [search, config.players, selected]);
   function focusEditor() { requestAnimationFrame(() => editor.current?.focus()); }
   function reset() {
     setTurns([]); setClarify(null); setDraft(""); setSelected([]); setAllowHit(false);
-    setSearch(null); setPending(null); setCode(""); setError("");
+    setSearch(null); setPair(null); setCode(""); setError("");
   }
-  function requireCode(request: Question) {
-    setCode(""); setPending(request); setUnlocked(false);
-    requestAnimationFrame(() => pin.current?.focus());
+  function expired() {
+    // Keep the draft and player selection, but never reuse a previous
+    // device's conversation thread after activation.
+    setUnlocked(false); setPair(null); setTurns([]); setClarify(null);
+    requestAnimationFrame(() => accessBox.current?.focus());
   }
-  async function send(request: Question | "logout", unlock = false) {
-    if (lock.current) return;
-    setError("");
-    if (request !== "logout" && !unlocked && !unlock) { requireCode(request); return; }
-    lock.current = true;
-    async function post(body: object): Promise<AskAnswer | { ok: true }> {
-      const response = await fetch("/api/ask", {
-        method: "POST", cache: "no-store", credentials: "same-origin", redirect: "error",
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
-      });
-      const data = await response.json().catch(() => null);
-      if (!response.ok || !data || data.error) {
-        if (response.status === 401 && request !== "logout") requireCode(request);
-        if (response.status === 409) { setStale(true); setPending(null); }
-        throw new Error(data?.error || "Não foi possível concluir o pedido. Tenta novamente.");
-      }
-      return data;
+  useEffect(() => {
+    if (!pair) return;
+    const timer = window.setTimeout(() => setPair(null), Math.max(0, pair.until - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [pair]);
+  useEffect(() => {
+    // A strict cookie can be absent on a link from another site. Refresh
+    // when returning from activation in another tab, outside the menu load.
+    let ignore = false;
+    async function check() {
+      if (lock.current) return;
+      const current = generation.current;
+      const session = await post({ session: true }).catch(() => null);
+      if (ignore || current !== generation.current || !session) return;
+      setUnlocked(session.active === true);
+      if (!session.active) { setPair(null); setTurns([]); setClarify(null); }
+      else { setCode(""); setError(""); }
     }
+    if (!config.unlocked) void check();
+    window.addEventListener("focus", check);
+    return () => { ignore = true; window.removeEventListener("focus", check); };
+  }, [config.unlocked]);
+  async function send(request: Action) {
+    if (lock.current) return;
+    lock.current = true; generation.current++; setError("");
     try {
       if (request === "logout") {
         reset(); setBusy("A bloquear…");
@@ -153,17 +187,36 @@ function Conversation({ config }: { config: AskConfig }) {
         if (!("ok" in result && result.ok)) throw new Error("Não foi possível bloquear. Tenta novamente.");
         setUnlocked(false); return;
       }
-      if (unlock) {
-        setBusy("A desbloquear…");
-        const value = codeChars(code);
-        setCode("");
-        const result = await post({ code: value });
-        if (!("ok" in result && result.ok)) throw new Error("Não foi possível desbloquear.");
-        setUnlocked(true); setPending(null);
+      if (request === "pair") {
+        setBusy("A criar ligação…");
+        const {invite, expiresIn} = await post({ pair: true });
+        if (!/^[a-f0-9]{64}$/.test(invite) || !Number.isInteger(expiresIn)) throw new Error("Não foi possível criar a ligação.");
+        setCopied(false);
+        setPair({ url: window.location.origin + activationPath + invite, until: Date.now() + expiresIn * 1000 });
+        return;
       }
+      if (request === "activate") {
+        setBusy("A ativar…");
+        const start = window.location.origin + activationPath;
+        const value = code.trim();
+        setCode("");
+        if (value.startsWith(start) && /^[a-f0-9]{64}$/.test(value.slice(start.length))) {
+          await post({ invite: value.slice(start.length) });
+        } else if (/^[a-z0-9]{16}$/i.test(codeChars(value))) {
+          await post({ code: codeChars(value) });
+        } else throw new Error("Cola a ligação privada completa desta aplicação ou o código de recuperação.");
+      }
+      setBusy("A verificar o acesso…");
+      if ((await post({ session: true })).active !== true) {
+        expired();
+        throw new Error(request === "activate" ? "Verifica se o navegador permite cookies." :
+          "Abre a ligação privada neste navegador. O rascunho fica aqui e a pergunta ainda não foi enviada.");
+      }
+      setUnlocked(true); setCode("");
+      if (request === "activate" || request === "check") { focusEditor(); return; }
       setBusy("A analisar a tua equipa…");
-      const answer = await post({ snapshot: config.snapshot, ...request });
-      if ("ok" in answer) throw new Error("Não recebi a análise. Tenta novamente.");
+      const answer: AskAnswer = await post({ snapshot: config.snapshot, ...request });
+      if (!Array.isArray(answer.options)) throw new Error("Não recebi a análise. Tenta novamente.");
       if (answer.options.length) {
         setClarify({ request, answer });
       } else {
@@ -175,6 +228,10 @@ function Conversation({ config }: { config: AskConfig }) {
         answerBox.current?.scrollIntoView({ block: "start" });
       });
     } catch (e) {
+      if (e instanceof Error && "status" in e) {
+        if (e.status === 401) expired();
+        if (e.status === 409) setStale(true);
+      }
       setError(e instanceof Error && !(e instanceof TypeError) ? e.message : "Não foi possível ligar à aplicação. Tenta novamente.");
     } finally { lock.current = false; setBusy(""); }
   }
@@ -194,13 +251,40 @@ function Conversation({ config }: { config: AskConfig }) {
       </div>
     </header>
     <p className="text-xs text-text-muted">{freeLabel(config.free)} · {money(config.bank)} disponíveis · Fecho a {date(config.deadline)} em Lisboa</p>
+    {!unlocked && <div ref={accessBox} tabIndex={-1} className="space-y-1 rounded-lg border border-border bg-surface p-3 text-xs leading-relaxed">
+      <p className="font-bold">Ativa a conversa neste dispositivo</p>
+      <p>Abre a tua ligação privada neste navegador. Se já tens acesso noutro dispositivo, usa «Ligar outro dispositivo» na conversa.</p>
+      <button type="button" className={link} disabled={!!busy} onClick={() => send("check")}>Já ativei neste navegador</button>
+      <details>
+        <summary className="cursor-pointer py-1 font-semibold">Colar ligação ou recuperar acesso</summary>
+        <form className="space-y-2 py-2" onSubmit={e => { e.preventDefault(); send("activate"); }}>
+          <label htmlFor="fpl-access" className="block">Ligação privada ou código de recuperação</label>
+          <input id="fpl-access" type="password" autoComplete="off" spellCheck={false} autoCapitalize="none"
+            className={input} value={code} disabled={!!busy} maxLength={300} onChange={e => setCode(e.target.value)} />
+          <button type="submit" className={button} disabled={!!busy || !code.trim()}>Ativar neste dispositivo</button>
+        </form>
+      </details>
+    </div>}
+    {unlocked && <details className="text-xs leading-relaxed">
+      <summary className="cursor-pointer py-1 font-semibold text-accent">Ligar outro dispositivo</summary>
+      <p className="my-1">Cria uma ligação privada para o teu outro dispositivo. Só pode ser usada uma vez, durante dez minutos. Quem a abrir pode usar a tua IA.</p>
+      {!pair ? <button type="button" disabled={!!busy} className={button} onClick={() => send("pair")}>Criar ligação privada</button> :
+        <div className="space-y-2">
+          <input className={input} aria-label="Ligação privada de utilização única" readOnly value={pair.url} onFocus={e => e.currentTarget.select()} />
+          <button type="button" disabled={!!busy} className={button} onClick={async () => {
+            try { await navigator.clipboard.writeText(pair.url); setCopied(true); setError(""); }
+            catch { setError("Seleciona a ligação e copia-a manualmente."); }
+          }}>{copied ? "Ligação copiada" : "Copiar ligação"}</button>
+          <p>Válida até {date(pair.until)} em Lisboa. Bloquear esta sessão invalida as ligações por usar.</p>
+        </div>}
+    </details>}
     {turns.length > 1 && <details>
       <summary className="cursor-pointer py-1 text-xs font-semibold">Perguntas anteriores ({turns.length - 1})</summary>
       {turns.slice(0, -1).map((t, i) => <Reply key={i} turn={t} event={config.event} />)}
     </details>}
     <div ref={answerBox} tabIndex={-1} className="scroll-mt-28 focus:outline-none">
-      {last && !clarify && !pending && <Reply key={turns.length} turn={last} event={config.event} />}
-      {clarify && !pending && <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
+      {last && !clarify && <Reply key={turns.length} turn={last} event={config.event} />}
+      {clarify && <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
         <p className="font-bold">{clarify.answer.headline || "Qual destes jogadores queres analisar?"}</p>
         <p className="text-xs">{clarify.answer.text}</p>
         <p className="text-xs text-text-muted">Escolhe um jogador para reenviar a pergunta.</p>
@@ -213,18 +297,7 @@ function Conversation({ config }: { config: AskConfig }) {
         <button type="button" className={link} disabled={!!busy} onClick={() => { setClarify(null); setError(""); focusEditor(); }}>Reformular pergunta</button>
       </div>}
     </div>
-    {pending ? <form className="space-y-2" onSubmit={e => { e.preventDefault(); if (codeChars(code).length === 16) send(pending, true); }}>
-      <label className="block font-semibold" htmlFor="fpl-pin">Desbloquear neste dispositivo</label>
-      <p className="text-xs text-text-muted">Introduz o código privado de 16 carateres. A sessão fica ativa neste dispositivo durante 180 dias ou até bloqueares a sessão.</p>
-      <p className="text-xs">«{pending.question}»</p>
-      <input id="fpl-pin" ref={pin} type="password" autoComplete="off" spellCheck={false} autoCapitalize="none"
-        className={input} value={code} disabled={!!busy} placeholder="Código privado" maxLength={40}
-        onChange={e => setCode(e.target.value)} />
-      <div className="flex flex-wrap items-center gap-3">
-        <button type="submit" className={primary} disabled={!!busy || !/^[a-z0-9]{16}$/i.test(codeChars(code))}>Desbloquear e perguntar</button>
-        <button type="button" className={link} disabled={!!busy} onClick={() => { setCode(""); setPending(null); setError(""); focusEditor(); }}>Cancelar</button>
-      </div>
-    </form> : !clarify && !stale && <form className="space-y-2" onSubmit={e => {
+    {!clarify && !stale && <form className="space-y-2" onSubmit={e => {
       e.preventDefault();
       if (draft.trim()) send({ question: draft.trim(), selected: selected.map(p => p.id), allowHit, thread: last?.answer.thread });
     }}>

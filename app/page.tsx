@@ -64,6 +64,7 @@ import {
 } from "@/lib/strategylearning";
 import { loadSquadState, EMPTY_SQUAD_STATE } from "@/lib/squadstate";
 import { planTransfers } from "@/lib/transferplan";
+import { standardPlan } from "@/lib/planningCache";
 import { planDeferral } from "@/lib/deferplan";
 import { readCalendar, planChips } from "@/lib/chipplan";
 import { projectChipsByEvent } from "@/lib/chipschedule";
@@ -301,36 +302,6 @@ function SubHeading({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** One inline label/value pair. Deliberately NOT a box: four bordered tiles
- * of internal model state were eating 150px at the top of every page load to
- * report things like a variance coefficient of 0.00. */
-function Fact({
-  label,
-  value,
-  tone,
-}: {
-  label: string;
-  value: string;
-  tone?: "accent" | "warn" | "danger";
-}) {
-  const color =
-    tone === "accent"
-      ? "var(--accent)"
-      : tone === "warn"
-        ? "var(--warn)"
-        : tone === "danger"
-          ? "var(--danger)"
-          : "var(--text)";
-  return (
-    <span className="flex items-baseline gap-1.5">
-      <span className="eyebrow text-text-muted">{label}</span>
-      <strong className="font-display text-[15px] font-bold tracking-tight" style={{ color }}>
-        {value}
-      </strong>
-    </span>
-  );
-}
-
 /** A single-line alert with a coloured spine.
  *
  * The previous version was a full-width tinted paragraph, which gave "two
@@ -431,7 +402,7 @@ export default async function Home({
   const leagueRead = async () => {
     const table=view!=="sistema" ? await getFullLeagueStandings(DEFAULT_LEAGUE_ID).catch(()=>null) : null;
     const [chips,rivals]=await Promise.all([
-      table&&planning ? fetchLeagueChipState(table.results,teamId) : EMPTY_LEAGUE_CHIP_STATE,
+      table&&view==="hoje" ? fetchLeagueChipState(table.results,teamId) : EMPTY_LEAGUE_CHIP_STATE,
       table&&lastPublishedEvent>=1 ? fetchRivalSquads(table.results,lastPublishedEvent,teamId) : [],
     ]);
     return {table,chips,rivals};
@@ -454,7 +425,7 @@ export default async function Home({
       new Map(bootstrap.elements.map(e=>[e.id,e.element_type]))).catch(()=>1):1,
     lastPublishedEvent>=1?loadSquadState(teamId,bootstrap,lastPublishedEvent):EMPTY_SQUAD_STATE,
     leagueRead(),
-    teamId===Number(DEFAULT_TEAM_ID)&&view!=="sistema"?getDecisionHistory():
+    teamId===Number(DEFAULT_TEAM_ID)&&view==="analisar"?getDecisionHistory():
       {configured:false,rows:[],totalDiff:0,settled:0},
     view==="analisar"?Promise.all([getAccuracyHistory(),getForwardHistory(),getMinuteABHistory(),
       getWildcardHistory(),lastPublishedEvent>=1?reviewGameweek(teamId,lastPublishedEvent,bootstrap):null]):null,
@@ -657,7 +628,6 @@ export default async function Home({
   // `finished` (bonus confirmed, stats final) is the right gate for the
   // learning layers, which must never settle a gameweek on provisional
   // points. It is the WRONG gate for reading squads — see lastPublishedEvent.
-  const finishedEventIds = bootstrap.events.filter((e) => e.finished).map((e) => e.id);
 
   let outlook: LeagueOutlook = {
     available: false,
@@ -720,12 +690,6 @@ export default async function Home({
       minuteDecisionComparison,squadState.owned.map(p=>p.elementId)));
   }
 
-  const { squad, starters, totalCost, method: squadMethod } =
-    planning || (view==="analisar" && sp.detalhe==="1") ? buildOptimalSquad(scored,budgetM,posture.beta)
-    : {squad:[] as ScoredPlayer[],starters:[] as ScoredPlayer[],totalCost:0,method:""};
-  const { captain, viceCaptain } = pickCaptain(starters, posture.beta);
-  const squadRisk = computeSquadRisk(starters);
-  const rankProfile = computeSquadRankProfile(starters, scored);
   const differentials = findDifferentials(scored, 10, 8);
   const { risers, fallers } = buildPriceWatch(bootstrap, 8);
   const newsWatch = buildNewsWatch(bootstrap, 15);
@@ -750,7 +714,9 @@ export default async function Home({
   const plannerStartedAt = performance.now();
   const standardView=teamId===Number(DEFAULT_TEAM_ID)&&!keepIds.length&&!includeIds.length&&!sp.perfil&&!experimentalRecentMinutes&&
     (view==="hoje"||view==="simular");
-  const baseline:ReturnType<typeof planTransfers> = planning ? planTransfers(scored, squadState, {
+  const solve=standardView && nextEvent && !getFplDataHealth().degraded
+    ? standardPlan.bind(null,Date.parse(nextEvent.deadline_time)) : planTransfers;
+  const baseline:ReturnType<typeof planTransfers> = planning ? solve(scored, squadState, {
     exactFreeSizes:standardView,
     ...transferPlanOpts,
     keepIds,
@@ -777,6 +743,16 @@ export default async function Home({
     if(baseline.recommended?.key==="wildcard")baseline.recommended=baseline.hold;
   }
 
+  // The unrestricted ideal squad is a fallback and a sandbox utility.
+  // Never run this second optimizer just to populate an unused button.
+  const needIdeal=(planning&&!baseline.recommended)||(view==="analisar"&&sp.detalhe==="1")||
+    (view==="simular"&&sp.ideal==="1");
+  const { squad, starters, totalCost, method: squadMethod } =
+    needIdeal ? buildOptimalSquad(scored,budgetM,posture.beta)
+    : {squad:[] as ScoredPlayer[],starters:[] as ScoredPlayer[],totalCost:0,method:""};
+  const { captain, viceCaptain } = pickCaptain(starters, posture.beta);
+  const squadRisk = computeSquadRisk(starters);
+  const rankProfile = computeSquadRankProfile(starters, scored);
   const bench = orderBench(squad.filter((p) => !starters.includes(p)));
 
   // ---- chips: Bench Boost, Triple Captain, Free Hit ---------------------
@@ -877,7 +853,7 @@ export default async function Home({
     freeHitGain:baseline.scenarios.find(x=>x.chip==="freehit"&&x.available)?.gainNext,expectations:expectationsByTeamForDisplay,state:squadState,odds:!!oddsMatches?.length,event:fromEvent,now:nowMs,deadline:upcomingEvent.deadline_time,plan:original,
     hold:wait??baseline.hold,comparedPlans,ftRows,alternatives:[...baseline.plans,...(baseline.smallerPlans??[])],
     captain:originalCaptain,vice:originalVice,elite,rivals:publicSquads,news:externalResearch,
-    history:decisionHistory,free:squadState.freeTransfers,deferral,pool:scored,previous:lastPublishedEvent
+    events:bootstrap.events,free:squadState.freeTransfers,deferral,pool:scored,previous:lastPublishedEvent
   }):null;
   const selected=decision?.selected;
   const finalPlan=selected?{...selected.plan,captain:selected.captain,viceCaptain:selected.vice,
@@ -903,7 +879,16 @@ export default async function Home({
   // Search across sequential gameweeks ONLY in the simulator. Each week's
   // independently recomputed model uses today's information and the actual
   // fixture week (not a flat five-week average).
-  const periodForecasts = view === "simular" && squadState.available
+  const expandPeriods=view==="simular" && (sp.horizonte!==undefined || sp.comparar==="1" || sp.minutos!==undefined);
+  const periodParams:Record<string,string>={horizonte:String(requestedHorizon)};
+  const idealParams:Record<string,string>={ideal:"1"};
+  for(const name of ["manter","incluir","perfil","chip"]) {
+    const value=sp[name];
+    if(typeof value==="string")periodParams[name]=idealParams[name]=value;
+  }
+  if(experimentalRecentMinutes)idealParams.minutos="recentes";
+  if(expandPeriods)idealParams.horizonte=String(requestedHorizon);
+  const periodForecasts = expandPeriods && squadState.available
     ? [
         { event: fromEvent, players: scored },
         ...Array.from({ length: Math.max(0, Math.min(requestedHorizon, 39 - fromEvent) - 1) },
@@ -1110,7 +1095,7 @@ export default async function Home({
   // Keep the side conversation separate from the recorded matchweek decision.
   const askConfig=eligible&&upcomingEvent&&advisedPlan&&wait&&!getFplDataHealth().degraded&&mayCaptureBenchmarks?
     await publishAsk({event:fromEvent,previous:lastPublishedEvent,deadline:upcomingEvent.deadline_time,at:nowMs,
-      team:String(teamId),pool:scored,state:squadState,hold:wait,plan:advisedPlan,chip:advisedChip,
+      team:String(teamId),pool:decision?.askPool??scored,state:squadState,hold:decision?.checkedHold??wait,plan:advisedPlan,chip:advisedChip,run:decision?.run,
       calendar:chipCalendar.slots.map(({event,chip})=>({event,chip})),news:decision?.askEvidence,
       recent:verified?recentMinutes?.players:undefined,elite:elite?.event===lastPublishedEvent?elite:null,rivals:publicSquads},
       await authenticated((await cookies()).get(askCookie)?.value).catch(()=>false)).catch(()=>null):null;
@@ -1143,7 +1128,7 @@ export default async function Home({
           .filter(p => Number.isFinite(p.expectedPointsNext))
           .slice().sort((a,b) => b.expectedPointsNext - a.expectedPointsNext ||
             a.element.id - b.element.id)[0]?.element.id ?? null,
-        modelVersion:"weekly-duel-1",predictedXi: advisedPlan?.xiNextPoints ?? xiExpected,
+        modelVersion:"weekly-strategy-2",predictedXi: advisedPlan?.xiNextPoints ?? xiExpected,
         teamId,
         holdBaseline: transferAdvice.hold
           ? {
@@ -1276,7 +1261,7 @@ export default async function Home({
               {baseline.hold&&advisedPlan.moves.length>0&&<p>Onze vs. manter · {(advisedPlan.xiNextPoints-(decision?.checkedHold??baseline.hold).xiNextPoints-advisedPlan.hitCost).toFixed(1)} pts nesta jornada, sem capitão ou chip.</p>}
               {riskText&&!temporary&&<p className="mt-2 text-[#fbe594]">{riskText}</p>}
               {advisedPlan.moves.length>2&&<details><summary>Ver as {advisedPlan.moves.length} trocas</summary>{advisedPlan.moves.map(m=><p key={m.out.element.id}>{m.out.element.web_name} → {m.in.element.web_name}</p>)}</details>}
-              {selected&&gateReport&&<p className="mt-1 text-xs">Árbitro · {gateReport.reason}</p>}
+              {selected&&gateReport&&<p className="mt-1 text-xs">Decisão · {gateReport.reason}</p>}
               {eligible&&!selected&&!temporary&&<p className="mt-1 text-xs">{gateReport?.reason??decision?.status??"IA indisponível"}</p>}
               {finalCheck&&<details className="mt-2 text-xs"><summary>Auditoria da decisão</summary>
                 {preflight&&!preflight.ok&&proposed&&proposed.moves.length>0&&<p>Plano inicial · {preflight.gain.toFixed(1)} pts líquidos em cinco jornadas. Com menos 20% de rendimento dos reforços e recuperação dos minutos de quem sai · {preflight.downside.toFixed(1)} pts.</p>}
@@ -1500,7 +1485,7 @@ export default async function Home({
               {comparisonPanel}
               <DecisionLabPanel alternatives={toDecisionAlternatives(transferAdvice.plans, transferAdvice.recommended)} />
             </div>
-            <details className="mb-5 rounded-xl border border-border bg-surface-2 p-4">
+            <details open={expandPeriods} className="mb-5 rounded-xl border border-border bg-surface-2 p-4">
               <summary className="cursor-pointer text-sm font-semibold text-text">Mais opções e análises avançadas</summary>
               <div className="mt-4 space-y-3">
             <div className="mb-6 border-b border-border pb-5">
@@ -1547,17 +1532,19 @@ export default async function Home({
                   A versão principal mantém o modelo validado até termos resultados prospetivos.
                 </p>
                 <div className="mt-2 flex flex-wrap gap-2 text-xs">
-                  <a className={`rounded border px-3 py-2 ${!experimentalRecentMinutes?"border-accent text-accent":"border-border"}`}
-                     href={viewHref(teamId,"simular",{horizonte:String(requestedHorizon),minutos:"base"})}>Minutos base</a>
-                  <a className={`rounded border px-3 py-2 ${experimentalRecentMinutes?"border-accent text-accent":"border-border"}`}
-                     href={viewHref(teamId,"simular",{horizonte:String(requestedHorizon),minutos:"recentes"})}>
+                  <Link prefetch={false} className={`rounded border px-3 py-2 ${!experimentalRecentMinutes?"border-accent text-accent":"border-border"}`}
+                     href={viewHref(teamId,"simular",{...periodParams,minutos:"base"})+"#plano-multiplo"}>Minutos base</Link>
+                  <Link prefetch={false} className={`rounded border px-3 py-2 ${experimentalRecentMinutes?"border-accent text-accent":"border-border"}`}
+                     href={viewHref(teamId,"simular",{...periodParams,minutos:"recentes"})+"#plano-multiplo"}>
                     Minutos recentes · {recentMinutes?.events.length ?? 0} GW
-                  </a>
+                  </Link>
                 </div>
                 {experimentalRecentMinutes && (!recentMinutes || recentMinutes.events.length<4) &&
                   <p className="mt-2 text-xs text-warn">Sem histórico recente suficiente: as previsões mantêm a versão base.</p>}
               </div>
               <div id="plano-multiplo" className="mt-6 border-t border-border pt-5">
+                {!expandPeriods&&squadState.available&&<Link prefetch={false} className="action-link-primary"
+                  href={viewHref(teamId,"simular",periodParams)+"#plano-multiplo"}>Calcular sequências de transferências</Link>}
                 {multiPeriod && <MultiPeriodPanel report={multiPeriod} teamId={teamId}
                   horizon={requestedHorizon} />}
                 {multiPeriod?.available && <FirstWeekStrategiesPanel
@@ -1596,6 +1583,7 @@ export default async function Home({
         >
           <ShadowTeamPanel
             scored={shadowPlayers}
+            idealHref={needIdeal?undefined:viewHref(teamId,"simular",idealParams)+"#shadow"}
             suggestedElementIds={squad.map((p) => p.element.id)}
           />
         </Section>
@@ -1800,8 +1788,8 @@ export default async function Home({
             )}
             {results[0].results.length>8 && <p className="mt-3 text-xs text-text-muted">
               {sp.historico==="1"
-                ? <a className="text-accent underline" href={`/?team=${teamId}&view=analisar#aprendizagem`}>Mostrar apenas oito jornadas</a>
-                : <a className="text-accent underline" href={`/?team=${teamId}&view=analisar&historico=1#aprendizagem`}>Ver histórico completo ({results[0].results.length} jornadas)</a>}
+                ? <Link prefetch={false} className="text-accent underline" href={`/?team=${teamId}&view=analisar#aprendizagem`}>Mostrar apenas oito jornadas</Link>
+                : <Link prefetch={false} className="text-accent underline" href={`/?team=${teamId}&view=analisar&historico=1#aprendizagem`}>Ver histórico completo ({results[0].results.length} jornadas)</Link>}
             </p>}
           </div>
 
@@ -1993,8 +1981,8 @@ export default async function Home({
             <div className="mt-5">
               {leagueResults.length>20 && <p className="mb-2 text-xs">
                 {sp.ligaCompleta==="1"
-                  ? <a className="text-accent underline" href={`/?team=${teamId}&view=analisar#liga`}>Mostrar as primeiras 20 equipas</a>
-                  : <a className="text-accent underline" href={`/?team=${teamId}&view=analisar&ligaCompleta=1#liga`}>Ver todas as {leagueResults.length} equipas da liga</a>}
+                  ? <Link prefetch={false} className="text-accent underline" href={`/?team=${teamId}&view=analisar#liga`}>Mostrar as primeiras 20 equipas</Link>
+                  : <Link prefetch={false} className="text-accent underline" href={`/?team=${teamId}&view=analisar&ligaCompleta=1#liga`}>Ver todas as {leagueResults.length} equipas da liga</Link>}
               </p>}
               <p className="mb-2 flex flex-wrap items-baseline justify-between gap-2 text-xs text-text-muted">
                 <span>
@@ -2056,14 +2044,14 @@ export default async function Home({
           )}
         </Section>
 
-        {sp.detalhe==="1" ? <a className="mb-4 inline-block text-xs text-accent underline"
-          href={`/?team=${teamId}&view=analisar#liga`}>Fechar dados de apoio</a>
+        {sp.detalhe==="1" ? <Link prefetch={false} className="mb-4 inline-block text-xs text-accent underline"
+          href={`/?team=${teamId}&view=analisar#liga`}>Fechar dados de apoio</Link>
           : <div className="rounded-xl border border-border bg-surface-2 p-4">
               <p className="text-sm font-semibold">Dados de apoio e referências</p>
               <p className="mt-1 text-xs text-text-muted">Plantel ideal, escolhas, indicadores e playbook.
                 Abre apenas quando precisares de investigar — o diagnóstico principal já está acima.</p>
-              <a className="mt-3 inline-block rounded-lg border border-accent px-3 py-2 text-xs font-semibold text-accent"
-                href={`/?team=${teamId}&view=analisar&detalhe=1#ideal`}>Consultar análise detalhada</a>
+              <Link prefetch={false} className="mt-3 inline-block rounded-lg border border-accent px-3 py-2 text-xs font-semibold text-accent"
+                href={`/?team=${teamId}&view=analisar&detalhe=1#ideal`}>Consultar análise detalhada</Link>
             </div>}
         {sp.detalhe==="1" && (<>
         <TierHeading label="Consultar" note="dados de apoio, para quando quiseres investigar" />

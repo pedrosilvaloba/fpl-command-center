@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import type { ScoredPlayer } from "@/lib/recommend";
 import { pickBestXI, pickCaptain } from "@/lib/recommend";
 
@@ -38,9 +39,11 @@ type SyncMode = "checking" | "synced" | "local-only";
 export default function ShadowTeamPanel({
   scored,
   suggestedElementIds,
+  idealHref,
 }: {
   scored: ScoredPlayer[];
   suggestedElementIds: number[];
+  idealHref?: string;
 }) {
   const [ids, setIds] = useState<number[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -204,12 +207,16 @@ export default function ShadowTeamPanel({
           )}
         </div>
         <div className="flex gap-2 text-xs">
-          <button
+          {idealHref?<Link href={idealHref} prefetch={false}
+            className="rounded-lg border border-border px-3 py-1.5 hover:border-accent hover:text-accent">
+            Calcular equipa sugerida
+          </Link>:<button
+            disabled={suggestedElementIds.length!==15}
             onClick={startFromSuggestion}
             className="rounded-lg border border-border px-3 py-1.5 hover:border-accent hover:text-accent"
           >
-            Começar da equipa sugerida
-          </button>
+            {suggestedElementIds.length===15?"Começar da equipa sugerida":"Sugestão indisponível"}
+          </button>}
           <button
             onClick={clear}
             className="rounded-lg border border-border px-3 py-1.5 hover:border-danger hover:text-danger"

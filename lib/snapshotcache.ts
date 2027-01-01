@@ -83,6 +83,14 @@ export function splitEncoded(encoded: string, size = CHUNK_CHARS): string[] {
   return parts.length > 0 ? parts : [""];
 }
 
+// Only suppress repeated *backup locks* on a warm instance. Live reads,
+// fallback health and the actual FPL cache are unaffected.
+const backupLocks = new Map<string, number>();
+function rememberLock(name: string) {
+  if (backupLocks.size >= 256) backupLocks.delete(backupLocks.keys().next().value!);
+  backupLocks.set(name, Date.now() + 45000);
+}
+
 /**
  * Guarda um snapshot, no máximo uma vez por `WRITE_INTERVAL_SECONDS`.
  *
@@ -96,6 +104,7 @@ export async function saveSnapshot(
 ): Promise<boolean> {
   const redis = getRedis();
   if (!redis) return false;
+  if ((backupLocks.get(name) ?? 0) > Date.now()) return false;
   try {
     // SET NX EX: quem conseguir pôr a marca é quem escreve. Sem isto,
     // dois renders simultâneos escreveriam o mesmo snapshot duas vezes.
@@ -103,7 +112,10 @@ export async function saveSnapshot(
       nx: true,
       ex: WRITE_INTERVAL_SECONDS,
     });
-    if (!won) return false;
+    if (!won) {
+      if (won === null) rememberLock(name);
+      return false;
+    }
 
     const parts = splitEncoded(encodeSnapshot(value));
     if (parts.length > MAX_CHUNKS) return false;
@@ -119,6 +131,7 @@ export async function saveSnapshot(
     // passa a ver o snapshot novo.
     const meta: SnapshotMeta = { at: Date.now(), parts: parts.length };
     await redis.set(metaKey(name), meta, { ex: SNAPSHOT_TTL_SECONDS });
+    rememberLock(name);
     return true;
   } catch {
     return false;

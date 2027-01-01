@@ -4,7 +4,6 @@ import {firstThousand} from "@/lib/veterans";
 import {summariseElite} from "@/lib/elite";
 import {collect,assess,learn} from "@/lib/scout26";
 import {pathways,audit} from "@/lib/paths26";
-import {getBootstrap} from "@/lib/fpl-client";
 import {formation,xp} from "@/lib/strategy26";
 import type {FplFixture} from "@/lib/types";
 import {projectPlayer} from "@/lib/chipschedule";
@@ -22,19 +21,20 @@ import type {RivalSquad} from "@/lib/rivals";
 import type {EliteSnapshot} from "@/lib/elite";
 import {getEventLive} from "@/lib/fpl-client";
 import {runExternalResearch,readExternalResearch,type ExternalResearchReport} from "@/lib/externalresearch";
-import type {DecisionHistory} from "@/lib/decisions";
+import {leagueLens} from "@/lib/leagueLens";
+import {corroborated,initiative,landscape,leagueBrief,leagueOptions,projectRunIn} from "@/lib/liveStrategy";
 import type {ScoredPlayer} from "@/lib/recommend";
 import {validBrief} from "@/lib/weeklyPolicy";
 import {articleKey,fingerprint} from "@/lib/liveReview";
-import {blindOrder,duelPair,parseDuel,arbiterSystem,arbiterSchema} from "@/lib/duel";
-import {analystSystem,selectionSchema,rosterMenu,lineFor,liveCall,type BlindReport} from "@/lib/duelLive";
+import {blindOrder,duelPair} from "@/lib/duel";
+import {strategistSystem,liveJudgeSchema,liveJudgeSystem,readLiveJudge,validStrategy,selectionSchema,rosterMenu,lineFor,liveCall,type BlindReport} from "@/lib/duelLive";
 import {profile} from "@/lib/football";
 type Input={review:(p:TransferPlan,chip:string|undefined,updates:ScoredPlayer[],proof:Proof[])=>{
  safe:boolean;reason:string;delta:number;model:Assessment;challenger:Assessment;plan:TransferPlan;reference:TransferPlan;hold:TransferPlan
 };comparedPlans:TransferPlan[];ftRows:object[];recentStarts?:Record<string,{starts:(number|null)[]}>;wc?:TransferPlan;fixtures:FplFixture[];
  expectations:Parameters<typeof projectPlayer>[2];state:SquadState;odds:boolean;event:number; deadline:string; now:number; plan:TransferPlan; hold:TransferPlan;
  captain?:ScoredPlayer; vice?:ScoredPlayer; elite:EliteSnapshot|null; rivals:RivalSquad[];
- news:ExternalResearchReport|null; history:DecisionHistory; free:number; deferral:DeferredPlan|null;
+ news:ExternalResearchReport|null; events:Parameters<typeof learn>[0]; free:number; deferral:DeferredPlan|null;
  freeHitGain?:number;pool:ScoredPlayer[]; previous:number; alternatives:TransferPlan[];
 };
 const round=(x:number)=>Math.round(x*10)/10;
@@ -45,9 +45,12 @@ export default async function decideWeekly(i:Input){
   const {plan:base,hold,previous,now}=i;
   const target=recovery(i.rivals,hold.xi,i.event);
   const tilt=target?.protect?-1:target&&target.pace>=3?1:0;
-  const [group,votes,scores,veterans,sample]=await Promise.all([
+  const lens=leagueLens(i.rivals,i.event);
+  const run=projectRunIn(i.pool,i.event,i.expectations);
+  const [group,votes,scores,veterans,sample,last]=await Promise.all([
     firstThousand(previous).catch(()=>null),collect(i.pool,i.fixtures,i.deadline,now).catch(()=>[]),
-    getBootstrap().then(b=>learn(b.events)).catch(()=>[]),veteranReport(previous).catch(()=>null),topSample(previous).catch(()=>null)]);
+    learn(i.events).catch(()=>[]),veteranReport(previous).catch(()=>null),topSample(previous).catch(()=>null),
+    previous>0?getEventLive(previous).catch(()=>null):null]);
   const ownIds=new Set(hold.squad.map(id));
   const top=summariseElite(previous,group??[]);
   const similar=summariseElite(previous,(group??[]).filter(s=>s.picks.filter(k=>ownIds.has(k)).length>=7));
@@ -75,11 +78,13 @@ export default async function decideWeekly(i:Input){
     if(p===hold)return neutral;
     const a=adjusted(p);a.netGainVsHold=rnd(a.netGainVsHold-correction);return a;
   });
-  const choices=explore(lab,[...plans,...routes.options],p=>Math.min(1.5,(veterans?.buys[id(p)]??0)*.25+(sample?.own[id(p)]??0)/150));
+  const choices=explore(lab,[...plans,...routes.options,...leagueOptions(lens,lab)],p=>Math.min(1.5,(veterans?.buys[id(p)]??0)*.25+(sample?.own[id(p)]??0)/150));
   if(!choices.length)return null;
   const candidates=[...new Set(choices.map(c=>c.plan))];
   const elite=i.elite?.event===previous?i.elite:null;
-  const rivals=i.rivals.filter(r=>!r.isMe);
+  const rivals=i.rivals.filter(r=>!r.isMe).map(r=>({...r,xi:r.projectionXi??(r.temporary?[]:r.xi),
+    captainId:r.temporary?null:r.captainId})).filter(r=>r.xi.length===11&&new Set(r.xi).size===11);
+  const captainSample=rivals.filter(r=>r.captainId&&r.xi.includes(r.captainId));
   const opponent=rivals.find(r=>r.rank===target?.target);
   const rivalIds=opponent?.projectionXi??(opponent?.temporary?[]:opponent?.xi)??[];
   const pressure=(plan:TransferPlan)=>{
@@ -100,7 +105,6 @@ export default async function decideWeekly(i:Input){
       latest=await readExternalResearch()??latest;
     }
   }
-  const last=previous>0?await getEventLive(previous).catch(()=>null):null;
   const minutes=new Map(last?.elements.map(e=>[e.id,e.stats.minutes]));
   const covered=new Set([...candidates.flatMap(p=>p.squad),...base.squad,...hold.squad].map(p=>p.element.id));
   const other=i.pool.filter(p=>!covered.has(p.element.id));
@@ -110,7 +114,7 @@ export default async function decideWeekly(i:Input){
     ...[1,2,3,4].flatMap(pos=>other.filter(p=>p.element.element_type===pos&&min(p)>=50).sort((a,b)=>risk(b,lab).value-risk(a,lab).value).slice(0,4)),
     ...other.slice().sort((a,b)=>net(b)-net(a)).slice(0,3),
     ...other.slice().sort((a,b)=>(elite?.own[b.element.id]??0)-(elite?.own[a.element.id]??0)).slice(0,3)]
-    .map(p=>[p.element.id,p])).values()).map(p=>{
+    .map(p=>[p.element.id,byId.get(id(p))??p])).values()).map(p=>{
       const e=p.element;
       return {posicao:p.element.element_type,xp5:round(p.expectedPoints),titularidade:view.get(id(p)),topMil:[top.own[id(p)]??0,top.cap[id(p)]??0],semelhantes:[similar.own[id(p)]??0,similar.cap[id(p)]??0],perfil:profile(p),contexto:p.contextForm,fontes:p.breakdown,id:id(p),posto:p.positionShort,preco:p.priceM,venda:i.state.owned.find(o=>o.elementId===id(p))?.sellingPriceM,
         capitania:risk(p,lab),penaltis:e.penalties_order,bolasParadas:e.corners_and_indirect_freekicks_order,
@@ -120,7 +124,7 @@ export default async function decideWeekly(i:Input){
         historico:veterans?{possePct:veterans.summary.own[e.id]??0,capPct:veterans.summary.cap[e.id]??0,
           compras:veterans.buys[e.id]??0,vendas:veterans.sales[e.id]??0}:undefined,
         elitePct:elite?(elite.own[e.id]??0):null,eliteCapPct:elite?(elite.cap[e.id]??0):null,
-        onzeLiga:rivals.filter(r=>r.xi.includes(e.id)).length,capLiga:rivals.filter(r=>r.captainId===e.id).length};
+        onzeLiga:rivals.filter(r=>r.xi.includes(e.id)).length,capLiga:captainSample.filter(r=>r.captainId===e.id).length};
     });
   const articles=(latest?.findings??[]).filter(a=>{
     const age=now-Date.parse(a.publishedAt);
@@ -143,7 +147,9 @@ export default async function decideWeekly(i:Input){
   }));
   const signals=process.env.OPENAI_API_KEY?await press(articles,i.pool,now).catch(()=>[]):[];
   const context=signals.filter(a=>!a.status.startsWith("Referência no título")&&players.some(p=>("id" in a&&a.id?p.id===a.id:p.nome.startsWith(a.name+" (")))).sort((a,b)=>Number(ownIds.has(b.id??0))-Number(ownIds.has(a.id??0))).slice(0,36)
-    .map(a=>({ref:articles.findIndex(x=>x.url===a.url)+1,nome:a.name,estado:a.status,fontes:new Set(signals.filter(x=>x.name===a.name&&x.status===a.status).map(x=>x.source)).size,excerto:a.context})).filter(a=>a.ref>0);
+    .map(a=>({ref:articles.findIndex(x=>x.url===a.url)+1,id:a.id,nome:a.name,fonte:a.source,data:a.at,estado:a.status,
+      fontes:new Set(signals.filter(x=>x.id===a.id&&x.status===a.status).map(x=>x.source)).size,excerto:a.context}))
+    .filter(a=>a.ref>0&&a.id&&Date.parse(a.data)<=now&&now-Date.parse(a.data)<72*3600000);
   const adiar=i.deferral?.deferredMoves.length?{
     livres:i.deferral.freeNextWeek,hipotese:i.deferral.deferredMoves,ganhoAjustado5J:i.deferral.deferredGain,
     incluiBonusTeorico:DEFERRED_INFORMATION_VALUE,semBonus:round(i.deferral.deferredGain-DEFERRED_INFORMATION_VALUE)
@@ -154,11 +160,22 @@ export default async function decideWeekly(i:Input){
   const menu=rosterMenu(candidates,seed);
   if(!menu.length)return null;
   const chips=i.state.chips.filter(x=>x.remaining>0).map(x=>x.name).sort();
-  const available=menu.map(m=>m.option);
+  const outlook=landscape({...neutral,captain:neutral.xi.slice().sort((a,b)=>xp(b)-xp(a))[0]},run,lens);
+  const available=menu.map(({option,plan:p})=>{
+    // Neutral XI and captain for each roster. Do not leak which starter
+    // or armband the mathematical manager actually selected.
+    const {xi,bench}=formation(p.squad);
+    const captain=xi.slice().sort((a,b)=>xp(b)-xp(a))[0];
+    const indicative={...p,xi,bench,captain,xiWindowPoints:rnd(xi.reduce((n,x)=>n+x.expectedPoints,0))};
+    return {...option,estrategia:outlook(indicative),ponte:routes.describe(p).ponte,
+      adverso5SemCap:audit(indicative,neutral).conjunto,
+      livresDepois:option.wildcard?i.free:Math.min(5,Math.max(0,i.free-p.moves.length)+1)};
+  });
   const roster=blindOrder(players,seed,p=>String(p.id)).map(p=>({
     id:p.id,nome:p.nome,posto:p.posicao,preco:p.preco,venda:p.venda,perfil:p.perfil,
     minutos:p.min,anterior:p.minJornadaAnteriorProvisorios,xp:p.xp,xp5:p.xp5,adversarios:p.adversarios,
-    arranques:p.titularidade?.starts,previsoes:p.titularidade?.signals.map(s=>({fonte:s.source,titular:s.xi,nota:s.notes})),
+    futuro:run.points[p.id],proximosRivais:lens?.players[p.id],
+    arranques:p.titularidade?.starts,previsoes:p.titularidade?.signals.map(s=>({fonte:s.source,titular:s.xi,nota:s.notes,fiabilidade:s.reliability})),
     conflito:p.titularidade?.conflict,penaltis:p.penaltis,bolasParadas:p.bolasParadas,estado:p.estado,aviso:p.aviso,data:p.data,
     topMil:p.topMil,semelhantes:p.semelhantes,top10k:p.top10k,elite:p.elitePct,capElite:p.eliteCapPct,
     historico:p.historico,onzeLiga:p.onzeLiga,capLiga:p.capLiga
@@ -167,19 +184,24 @@ export default async function decideWeekly(i:Input){
   const evidenceArticles=articles.map((a,j)=>({a,j})).filter(({j})=>linked.has(j+1))
     .sort((a,b)=>articleKey(a.a).localeCompare(articleKey(b.a)));
   const editorial=context.map(c=>({...c,ref:evidenceArticles.findIndex(x=>x.j+1===c.ref)+1}));
-  const facts={jornada:i.event,livres:i.free,orcamento:i.state.bankM,plantel:[...ownIds].sort((a,b)=>a-b),chips,
+  const facts={jornada:i.event,fecho:i.deadline,livres:i.free,orcamento:i.state.bankM,plantel:[...ownIds].sort((a,b)=>a-b),chips,
+    plantelDe:i.state.fromEvent,aposFreeHit:i.state.fromEvent!==previous,vendaEstimada:i.state.sellingPriceIsEstimated,
+    fontesDeOnzes:[...new Set(votes.map(v=>v.source))].map(source=>{
+      const sample=scores.filter(s=>s.source===source);
+      return {source,previsoesAvaliadas:sample.reduce((n,s)=>n+s.n,0),acertos:sample.reduce((n,s)=>n+s.correct,0)};
+    }),
     expiram:i.event<=19?19:38,postura:tilt,recuperacao:target?{posicao:target.rank,alvo:target.target,diferenca:target.gap}:null,
-    postos:"1 GR, 2 DEF, 3 MID, 4 FWD",amostra:{jornada:previous,elite:elite?.managers??0,liga:rivals.length,
+    ligaPrivada:leagueBrief(lens),adiar,postos:"1 GR, 2 DEF, 3 MID, 4 FWD",amostra:{jornada:previous,elite:elite?.managers??0,liga:rivals.length,capLiga:captainSample.length,
       topMil:top.managers,semelhantes:similar.managers,top10k:sample?.managers??0,historicos:veterans?.summary.managers??0},
     noticias:editorial,titulos:evidenceArticles.map(({a},n)=>[n+1,a.source,a.publishedAt,a.title.slice(0,170)])};
   const data={...facts,opcoes:available,jogadores:roster};
   const signature=fingerprint([model,facts,available,evidenceArticles.map(x=>articleKey(x.a)),
     roster]);
-  const result=await liveCall({role:"analyst",end,event:i.event,signature,system:analystSystem,data,
+  const result=await liveCall({role:"analyst",end,event:i.event,signature,system:strategistSystem,data,
     schema:selectionSchema(menu,chips),read:(value):BlindReport|null=>{
       const v=value as BlindReport;
       const brief=validBrief(v,evidenceArticles.length,available.map(o=>o.choice));
-      if(!brief||!Array.isArray(v.bench)||!Array.isArray(v.swaps)||
+      if(!brief||!validStrategy(v,editorial)||!Array.isArray(v.bench)||!Array.isArray(v.swaps)||
         v.swaps.some(x=>!x||!roster.some(p=>p.id===x.buy))||
         !["auto","esperar",...chips].includes(v.chip)||!lineFor(lab,menu,v))return null;
       return {...v,...brief};
@@ -194,15 +216,13 @@ export default async function decideWeekly(i:Input){
     if(!v||v.conflict||min(p)>90)continue;
     const delta=rnd(v.next-xp(p));
     if(Math.abs(delta)<.1)continue;
-    const forecasts=v.signals.filter(x=>x.xi===(delta>0));
-    const article=signals.find(a=>a.id===id(p)&&!a.status.startsWith("Referência")&&
-      cited.includes(articles.findIndex(x=>x.url===a.url)+1)&&
-      (delta<0?/Possível baixa|Disponibilidade por confirmar/.test(a.status):a.status==="Possível regresso"));
-    const source=article?.source??(new Set(forecasts.map(x=>x.source)).size>=2?forecasts.map(x=>x.source).join(" + "):"");
+    const source=corroborated(id(p),delta,v.signals,v.conflict,editorial,answer?.minutes??[],now);
     if(source)proof.push({id:id(p),source:p.element.web_name+" · "+source,delta});
   }
   const review=candidate&&answer?i.review(candidate.plan,answer.chip,pool,proof):undefined;
+  const checked=landscape(review?.hold??hold,run,lens);
   const present=(p:TransferPlan,r:Assessment)=>({
+    estrategia:checked(p,r.chip),stress:audit(p,review?.hold??hold).conjunto,ponte:routes.describe(p).ponte,
     xi:p.xi.map(id).sort((a,b)=>a-b),banco:p.bench.map(id),capitao:p.captain?.element.id,vice:p.viceCaptain?.element.id,
     chip:r.chip,trocas:p.moves.map(m=>[id(m.out),id(m.in)]).sort((a,b)=>a[0]-b[0]),custo:p.hitCost,
     saldo:p.bankAfterM,livresDepois:p.key==="wildcard"||r.chip==="freehit"?i.free:Math.min(5,Math.max(0,i.free-p.moves.length)+1),
@@ -210,26 +230,37 @@ export default async function decideWeekly(i:Input){
   });
   const pair=review&&review.safe?duelPair(present(review.reference,review.model),present(review.plan,review.challenger),i.event,0,"live-fpl-2026"):null;
   const involved=new Set(pair?[...pair.A.xi,...pair.B.xi,...pair.A.banco,...pair.B.banco,...ownIds]:[]);
-  const hearing=pair?{...facts,propostas:{A:pair.A,B:pair.B},jogadores:roster.filter(p=>involved.has(p.id)),
-    nota:"O ganho de cinco jornadas fixa o onze e não inclui capitão nem chip. Se os plantéis são iguais, compara as diferenças de onze só na jornada atual. Não inventes diferenças se as equipas forem iguais."}:null;
-  const judge=hearing?await liveCall({role:"judge",end,event:i.event,signature:fingerprint(hearing),system:arbiterSystem,
-    data:hearing,schema:arbiterSchema,read:parseDuel}).catch(()=>"Árbitro indisponível"):null;
+  const verifiedPoints=new Set(proof.map(p=>p.id));
+  const rawPlayers=new Map(i.pool.map(p=>[id(p),p]));
+  const hearing=pair?{...facts,propostas:{A:pair.A,B:pair.B},jogadores:roster.filter(p=>involved.has(p.id)).map(p=>{
+    const base=rawPlayers.get(p.id);
+    if(verifiedPoints.has(p.id)||!base)return p;
+    return {...p,xp:round(xp(base)),minutos:Math.round(min(base)),hipoteseMinutos:p.minutos};
+  }),
+    ajustesValidados:proof.filter(p=>involved.has(p.id)),
+    nota:"ganho5SemCap fixa o onze e exclui capitão e chip. Prioriza os horizontes com onze refeito e testa a robustez se o vendido recuperar. Os ajustes validados já estão nas duas propostas. As restantes projeções de minutos são hipóteses. Se os plantéis forem iguais, as diferenças de onze só contam agora."}:null;
+  const judge=hearing?await liveCall({role:"judge",end,event:i.event,signature:fingerprint(hearing),system:liveJudgeSystem,
+    data:hearing,schema:liveJudgeSchema,read:readLiveJudge}).catch(()=>"Árbitro indisponível"):null;
   const vote=judge&&typeof judge!=="string"&&Date.now()<end?judge.answer:null;
   const same=!!pair&&pair.A.chip===pair.B.chip&&pair.A.capitao===pair.B.capitao&&pair.A.vice===pair.B.vice&&
     pair.A.xi.join()===pair.B.xi.join()&&pair.A.banco.join()===pair.B.banco.join();
-  const accepted=!!(pair&&vote&&vote.side===pair.analystSide&&!same);
+  const tie=pair&&review&&!same&&vote?.margem==="curta"&&vote.side!==pair.analystSide
+    ? initiative(pair[pair.analystSide].estrategia,pair[vote.side].estrategia,review.plan,review.reference,proof,
+        pair.A.chip===pair.B.chip&&pair.A.chip===null):"";
+  const accepted=!!(pair&&vote&&(vote.side===pair.analystSide||tie)&&!same);
   const winner=same&&vote?"Consenso":accepted?"Analista independente":"Modelo matemático";
-  const reason=vote?winner+" · "+vote.reason:typeof judge==="string"?judge+" · prevalece o modelo.":review?.reason||"Proposta inválida. Prevalece o modelo.";
+  const reason=vote?winner+" · "+(tie?"Desempate. "+tie:vote.reason):typeof judge==="string"?judge+" · prevalece o modelo.":review?.reason||"Proposta inválida. Prevalece o modelo.";
   const gate=review?{accept:accepted,reason,delta:review.delta,source:winner,model:review.model,challenger:review.challenger}:undefined;
   const selected=candidate&&accepted&&review?.plan.captain&&review.plan.viceCaptain?
      {...candidate,plan:review.plan,captain:review.plan.captain,vice:review.plan.viceCaptain}:undefined;
   const plan=selected?.plan??base;
-  const captain=selected?.captain??i.captain, vice=selected?.vice??i.vice;
+  const captain=selected?.captain??i.captain;
   const armband=selected?[selected.captain,selected.vice].map((p,n)=>
     (n?"Vice":"Capitão")+" · "+name(p)+" · "+p.expectedPointsNext.toFixed(1).replace(".",",")+" pts previstos"
   ).join(" | "):undefined;
   const cap=players.find(p=>p.nome===name(captain));
   const checkedHold=selected&&review?review.hold:hold;
+  const finalOutlook=landscape(checkedHold,run,lens)(plan,(selected?review?.challenger.chip:review?.model.chip)??null);
   const gain=round(plan.xiNextPoints-checkedHold.xiNextPoints-plan.hitCost);
   const links=articles.filter(a=>[...candidates.flatMap(p=>p.squad),...base.squad,...hold.squad].some(p=>{
     return signals.some(s=>s.url===a.url&&"id" in s&&s.id===id(p)&&!s.status.startsWith("Referência no título"));
@@ -251,12 +282,14 @@ export default async function decideWeekly(i:Input){
    {answer&&<div><b className="text-xs text-accent">2 · Analista independente</b>
     {candidate?show(candidate.plan,review?.challenger.chip):<p>Não foi possível validar o plantel ou a formação. {chosen?.plan.moves.map(m=>name(m.out)+" → "+name(m.in)).join(" · ")}</p>}
     <p className="mt-1">{answer.reason}</p>
+    <p className="mt-2 text-xs"><b>Próximas jornadas · </b>{answer.roadmap}</p>
+    {lens&&<p className="mt-1 text-xs"><b>Liga privada · </b>{answer.league}</p>}
     <details className="text-xs"><summary className="cursor-pointer">Capitão, riscos e notícias a acompanhar</summary>
       <p>{answer.armband}</p><p>{answer.risk}</p><p>{answer.check}</p>
       {cited.map(n=><a key={n} className="block underline" href={articles[n-1].url} target="_blank" rel="noopener noreferrer">{articles[n-1].source} · {articles[n-1].title}</a>)}
     </details></div>}
    {answer&&<div><b className="text-xs text-accent">3 · Arbitragem anónima</b>
-    <p>{reason}</p>{vote&&<p className="mt-1 text-xs"><b>Contraponto · </b>{vote.counterargument}</p>}
+    <p>{reason}</p>{vote&&<p className="mt-1 text-xs"><b>{tie?"O árbitro preferia o modelo por margem curta · ":"Contraponto · "}</b>{tie?vote.reason:vote.counterargument}</p>}
     <p className="text-xs text-text-muted">O analista não recebeu a escolha do modelo. O árbitro compara as opções sem indicação de autoria.</p>
    </div>}
   </div>;
@@ -266,6 +299,16 @@ export default async function decideWeekly(i:Input){
       {typeof result==="string"?result:"GPT-6 Luna · "+new Date(result.at).toLocaleString("pt-PT",{timeZone:"Europe/Lisbon",dateStyle:"short",timeStyle:"short"})+(result.reused&&judge&&typeof judge!=="string"&&judge.reused?" · análise guardada":"")}
     </div>
     {agentPanel}
+    {vote&&<div className="space-y-1 text-xs" data-strategy="live">
+      <p><b>Plano final face a manter</b> · {finalOutlook.horizontes.map(h=>h.jornadas+" J "+(h.ganho>0?"+":"")+h.ganho.toLocaleString("pt-PT",{maximumFractionDigits:1})+" pts").join(" · ")}</p>
+      <p className="text-text-muted">Estimativas acumuladas com capitão e penalizações, sem chip. A partir da próxima jornada, voltamos a escolher o onze e o capitão do mesmo plantel.</p>
+      {lens?<p><b>Liga privada</b> · {lens.rank}.º lugar · {lens.gap>0?"Faltam "+lens.gap+" pts para o "+lens.targetRank+".º":lens.gap<0?"Vantagem de "+(-lens.gap)+" pts":"Em igualdade pontual"} · {lens.remaining} jornadas por jogar.
+        {" "}Em média, {finalOutlook.liga.sharedXI?.toLocaleString("pt-PT",{maximumFractionDigits:1})} titulares em comum com {lens.sample} {lens.sample===1?"rival":"rivais"}.
+        {finalOutlook.liga.captainPct!==null&&<> {finalOutlook.liga.captainPct.toLocaleString("pt-PT")}% deram a braçadeira a {name(captain)} na J{previous} ({lens.captainSample} observações).</>}
+        {lens.restored>0&&<> Nos Free Hits, contamos o último onze permanente e excluímos a braçadeira.</>}
+      </p>:<p>Sem dados suficientes para avaliar os rivais próximos.</p>}
+      {proof.some(p=>involved.has(p.id))&&<p>Ajustes de projeção usados na comparação · {proof.filter(p=>involved.has(p.id)).map(p=>p.source+" ("+(p.delta>0?"+":"")+p.delta+" pts)").join(" / ")}</p>}
+    </div>}
     <p className="font-semibold">{gate?.model.chip==="freehit"?"Base antes do Free Hit":"Plano validado"} · {plan.key==="wildcard"?"Wildcard · ":""}{plan.moves.map(m=>m.out.element.web_name+" → "+m.in.element.web_name).join(" · ")||"Manter o plantel"} · C {name(captain)}</p>
     {selected&&chosenPath&&<p>J{i.event+1} · {chosenPath.next} · saldo previsto £{chosenPath.cash} M a preços de hoje.</p>}
     {selected&&plan.moves.length>0&&auditResult.fragil&&<p>Margem frágil · se os reforços renderem menos 20% e quem sai recuperar minutos, o ganho em cinco jornadas pode cair para {auditResult.conjunto} pts.</p>}
@@ -286,7 +329,7 @@ export default async function decideWeekly(i:Input){
     </details>}
     {plan.moves.length>0&&<p>Onze vs. manter · <b>{gain>0?"+":""}{gain.toFixed(1)} pts nesta jornada</b> após penalizações, sem braçadeira nem chips.</p>}
     {plan.moves.length>0&&Math.abs(plan.netGainVsHold-plan.requiredEdge)<0.5&&<p className="text-xs">Decisão apertada · ganho estimado de {plan.netGainVsHold.toFixed(1)} pts em cinco jornadas para um limiar de {plan.requiredEdge.toFixed(1)} pts.</p>}
-    {cap&&<p><b>{cap.nome}</b> · J{previous} · {rivals.length?cap.capLiga+" de "+rivals.length+" rivais deram-lhe a braçadeira":"sem dados da liga"}{elite?" · "+cap.eliteCapPct+"% de capitães na elite":""}</p>}
+    {cap&&<p><b>{cap.nome}</b> · J{previous} · {captainSample.length?cap.capLiga+" de "+captainSample.length+" rivais deram-lhe a braçadeira":"sem dados da liga"}{elite?" · "+cap.eliteCapPct+"% de capitães na elite":""}</p>}
     <details className="text-xs"><summary className="cursor-pointer">Perfis de capitão · {tilt===1?"recuperar":tilt===-1?"proteger":"equilíbrio"}</summary>
       {plan.xi.slice().sort((a,b)=>risk(b,lab).value-risk(a,lab).value).map(p=><p key={id(p)}>{name(p)} · {Math.round(min(p))} min · ≥10 pts {Math.round(100*risk(p,lab).haul)}% · ≥2 golos {Math.round(100*risk(p,lab).multi)}%</p>)}
       <p>Estimativas aproximadas. Histórico consistente {veterans?.summary.managers??0} · amostra do top 10 mil {sample?.managers??0} · odds {i.odds?"disponíveis":"indisponíveis"} · fontes consultadas {latest?.sourcesChecked?.join(", ")||"sem dados"}.</p>
@@ -324,10 +367,11 @@ export default async function decideWeekly(i:Input){
       {players.map(p=><div key={p.nome} className="border-t border-border py-2 text-xs">{p.nome} · {p.xp} xP · {p.min??"—"} min previstos · saldo {p.saldo} · onze da liga {p.onzeLiga}/{rivals.length} · elite {p.elitePct??"—"}%{p.aviso?" · FPL · "+p.aviso:""}</div>)}
     </details>
   </section>;
-  return {panel,selected,gate,checkedHold,askEvidence:{views:Object.fromEntries(view),press:signals,top,similar},archive:{gate,proof,model,system:analystSystem,data,answer,proposedChip,
+  const askPool=selected?i.pool.map(p=>verifiedPoints.has(id(p))?byId.get(id(p))??p:p):i.pool;
+  return {panel,selected,gate,checkedHold,run,askPool,askEvidence:{views:Object.fromEntries(view),press:signals,top,similar},archive:{gate,proof,tie,model,system:strategistSystem,data,answer,proposedChip,
     hearing,vote,analystSide:pair?.analystSide,judgeAt:judge&&typeof judge!=="string"?judge.at:null,sourceTimes:votes.map(x=>[x.source,x.team,x.at]),
     choice:answer?.choice,generatedAt:typeof result==="string"?null:result.at},chip:proposedChip,
     tokens:(typeof result==="string"?0:result.tokens)+(judge&&typeof judge!=="string"?judge.tokens:0),
-    status:typeof result==="string"?result:reason,reason:selected?vote?.reason:undefined,armband,sources:articles.map(a=>[a.url,a.publishedAt])};
+    status:typeof result==="string"?result:reason,reason:selected?(tie||vote?.reason):undefined,armband,sources:articles.map(a=>[a.url,a.publishedAt])};
  }catch{return null}
 }

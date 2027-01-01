@@ -4,6 +4,8 @@ import {profile} from "./football";
 import {formation,leaders,id,xp,min,rnd,total,arm,expiry} from "./strategy26";
 import {audit} from "./paths26";
 import {lineOf} from "./decisionCheck";
+import {leagueLens} from "./leagueLens";
+import {landscape,leagueBrief,leagueOptions} from "./liveStrategy";
 import type {AskCard,AskScenario} from "./askTypes";
 import type {TransferPlan} from "./transferplan";
 import type {ScoredPlayer} from "./recommend";
@@ -48,6 +50,7 @@ export function analyse(s:AskSnapshot,intent:Intent,allowHit:boolean){
  const own=new Set(s.state.owned.map(p=>p.elementId));
  const focus=[...new Set([...intent.focus,...intent.buy,...intent.sell,...intent.keep])];
  const choices:{p:TransferPlan;card:AskScenario}[]=[];
+ const lens=leagueLens(s.rivals,s.event);
  const notes:string[]=[];
  const add=(p:TransferPlan,label:string,chip:string|null=null)=>{
   if(!lineOf(p,chip)||p.hitCost>(allowHit?4:0)||p.bankAfterM<0)return;
@@ -61,6 +64,11 @@ export function analyse(s:AskSnapshot,intent:Intent,allowHit:boolean){
  add(s.hold,"Manter");
  if(!s.plan.hitCost||allowHit)add(s.plan,"Plano semanal",s.chip);
  else notes.push("O plano semanal custa pontos e ficou fora das opções sem penalização.");
+ if(lens&&intent.mode==="estrategia"&&!focus.length){
+   for(const p of leagueOptions(lens,{hold:s.hold,pool:s.pool,state:s.state,event:s.event,tilt:0,consensus:{}})){
+     add(p,p.moves.length?(lens.mode==="chase"?"Diferencial da liga":"Cobrir os rivais"):"Outra braçadeira");
+   }
+ }
  const request=(buy:number[])=>{
    const r=askPlans(s.pool,s.state,s.event,{buy,sell:intent.sell,keep:intent.keep,allowHit});
    const target=buy.map(k=>name(by.get(k)!)).join(" + ");
@@ -87,7 +95,11 @@ export function analyse(s:AskSnapshot,intent:Intent,allowHit:boolean){
    if(ix<0){if(sources.length>=24)return null;ix=sources.push({title,url})-1;}
    return ix+1;
  }
- const rivals=s.rivals.filter(x=>!x.isMe);
+ const run=s.run?.event===s.event?s.run:undefined;
+ const outlook=landscape(s.hold,run,lens);
+ const rivals=s.rivals.filter(x=>!x.isMe).map(r=>({...r,xi:r.projectionXi??(r.temporary?[]:r.xi)}))
+   .filter(r=>r.xi.length===11&&new Set(r.xi).size===11);
+ const captains=rivals.filter(r=>!r.temporary&&r.captainId&&r.xi.includes(r.captainId));
  const me=s.rivals.find(x=>x.isMe);
  const ahead=me?rivals.filter(x=>x.rank<me.rank).sort((a,b)=>b.rank-a.rank)[0]:null;
  const cards:AskCard[]=[];
@@ -99,7 +111,7 @@ export function analyse(s:AskSnapshot,intent:Intent,allowHit:boolean){
    const observations=s.news?.press.filter(a=>a.id===k&&!a.status.startsWith("Referência no título")&&
       Date.parse(a.at)<=s.at&&s.at-Date.parse(a.at)<=72*3600000&&Date.parse(a.at)<Date.parse(s.deadline)).slice(0,3)??[];
    const signals=v?.signals.map(a=>({ref: cite(a.source+" · onze previsto",a.url),source:a.source,
-       titular:a.xi,nota:a.notes?.slice(0,330)}))??[];
+       titular:a.xi,fiabilidade:a.reliability,nota:a.notes?.slice(0,330)}))??[];
    const news=observations.map(a=>({ref:cite(a.source+" · "+a.at.slice(0,10),a.url),fonte:a.source,data:a.at,
        indício:a.status,excerto:a.context.slice(0,360)}));
    const summary=[...(e.news?[e.news]:[]),...signals.map(a=>a.source+(a.titular?" prevê titular":" deixa fora do onze previsto")),
@@ -117,10 +129,14 @@ export function analyse(s:AskSnapshot,intent:Intent,allowHit:boolean){
      perfil:profile(p),funcao:p.contextForm?.role,penaltis:e.penalties_order,cantos:e.corners_and_indirect_freekicks_order,
      capitao:arm(p),elitePct:s.elite?.own[k]??null,capElitePct:s.elite?.cap[k]??null,
      semelhantesPct:s.news?.similar.managers?s.news.similar.own[k]??0:null,
-     ligaXI:rivals.filter(x=>x.xi.includes(k)).length,ligaCap:rivals.filter(x=>x.captainId===k).length,
+     futuro:run?.points[k],proximosRivais:lens?.players[k],
+     ligaXI:rivals.filter(x=>x.xi.includes(k)).length,ligaCap:captains.filter(x=>x.captainId===k).length,
      rivalProvavel:ahead?(ahead.projectionXi??(ahead.temporary?null:ahead.xi))?.includes(k):null};
  });
- const plans=choices.map(x=>x.card);
+ const plans=choices.map(({p,card})=>{
+   const chip=Object.keys(chipLabel).find(c=>chipLabel[c]===card.chip)??null;
+   return {...card,estrategia:outlook(p,chip)};
+ });
  // One-week sensitivity, re-picking the XI in each world. The linear
  // minutes stress is not a new probability of playing.
  const atMinutes=(p:TransferPlan,k:number,m:number)=>{
@@ -129,7 +145,7 @@ export function analyse(s:AskSnapshot,intent:Intent,allowHit:boolean){
    return total(formation(adjusted).xi,xp)-p.hitCost;
  };
  const analysis=choices.map(({p,card},j)=>({
-   indice:j,...card,...short(p),apto:!intent.keep.some(k=>!p.squad.some(x=>id(x)===k)),
+   indice:j,...card,estrategia:plans[j].estrategia,...short(p),apto:!intent.keep.some(k=>!p.squad.some(x=>id(x)===k)),
    deltaComCapSemChip:rnd(card.delta+(p.captain?xp(p.captain):0)-(s.hold.captain?xp(s.hold.captain):0)),
    comprasNoBanco:p.bench.filter(x=>p.moves.some(m=>id(m.in)===id(x))).map(name),
    trocasPorId:p.moves.map(m=>[id(m.out),id(m.in)]),
@@ -145,7 +161,8 @@ export function analyse(s:AskSnapshot,intent:Intent,allowHit:boolean){
    saldo:s.state.bankM,vendaEstimada:s.state.sellingPriceIsEstimated,permitirMenos4:allowHit,
    chips:s.state.chips.map(x=>({nome:x.label,restantes:x.remaining,usado:x.usedAtEvents})),
    expira:expiry(s.event),agenda:s.calendar,janela:Math.min(5,39-s.event),condicoes:notes,
-   escolhasPublicas:{jornada:s.previous,liga:rivals.length,elite:s.elite?.managers??0,semelhantes:s.news?.similar.managers??0,
+   ligaPrivada:leagueBrief(lens),
+   escolhasPublicas:{jornada:s.previous,liga:rivals.length,capLiga:captains.length,elite:s.elite?.managers??0,semelhantes:s.news?.similar.managers??0,
      aRecuperar:me&&ahead?ahead.totalPoints-me.totalPoints:null},
    opcoes:analysis,indicesPermitidos:legal,jogadores:players};
  return {facts,legal,plans,sources,cards:cards.filter((_,i)=>focus.includes(involved[i])).slice(0,4),

@@ -929,6 +929,8 @@ export function planTransfers(
     beta?: number;
     compareFreeSizes?: boolean;
     exactFreeSizes?: boolean;
+    /** A deferral only reads recommended, which is chosen before chip scenarios. */
+    skipScenarios?: boolean;
     /** Element ids flagged as likely to rise / fall in price today. */
     likelyRisers?: number[];
     likelyFallers?: number[];
@@ -1414,7 +1416,7 @@ export function planTransfers(
     ? wildcard.text
     : "Sem leitura de longo prazo enquanto não houver plantel ideal calculável.";
 
-  const scenarios = buildChipScenarios({
+  const scenarios = opts.skipScenarios ? [] : buildChipScenarios({
     base,
     state,
     costM,

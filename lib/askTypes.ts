@@ -8,6 +8,7 @@ export type AskScenario={
  label:string;moves:string[];hit:number;bank:number;nextFT:number;
  delta:number;five:number|null;worst:number|null;xi:string[];bench:string[];
  captain:string;vice:string;chip:string|null;
+ estrategia?:{horizontes:{jornadas:number;ganho:number}[];liga:{sharedXI:number|null;captainPct:number|null};extraChipAgora:number};
 };
 export type AskCard={
  name:string;club:string;xp:number;minutes:number;start:number|null;

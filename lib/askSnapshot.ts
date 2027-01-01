@@ -13,6 +13,7 @@ import type {press} from "./press";
 import type {assess} from "./scout26";
 import type {AskConfig} from "./askTypes";
 import {DEFAULT_TEAM_ID} from "./constants";
+import type {RunIn} from "./liveStrategy";
 
 export type AskEvidence={
  views:Record<number,ReturnType<typeof assess>>;
@@ -20,7 +21,7 @@ export type AskEvidence={
  top:EliteSnapshot;similar:EliteSnapshot;
 };
 export type AskSnapshot={
- team:string;event:number;previous:number;deadline:string;at:number;
+ team:string;event:number;previous:number;deadline:string;at:number;run?:RunIn;
  state:SquadState;pool:ScoredPlayer[];hold:TransferPlan;plan:TransferPlan;
  chip:string|null;calendar:{event:number;chip:string}[];
  news?:AskEvidence;recent?:Record<string,RecentMinutesPlayer>;elite:EliteSnapshot|null;
@@ -46,7 +47,8 @@ export function cleanSource(s:AskSnapshot):AskSnapshot {
    ({rank,xi,projectionXi,temporary,captainId,totalPoints,isMe}))};
 }
 export function snapshotId(s:AskSnapshot){
- return fingerprint([s.team,s.deadline,s.state.owned,s.state.freeTransfers,s.state.chips,s.state.bankM,
+ return fingerprint(["strategy-2",s.team,s.deadline,s.state.owned,s.state.freeTransfers,s.state.chips,s.state.bankM,
+  s.run,cleanSource(s).rivals,s.elite?.own,s.elite?.cap,s.news?.similar?.own,s.recent,
   lineOf(s.plan,s.chip),lineOf(s.hold),s.pool.map(p=>[id(p),p.element.status,p.element.news,p.priceM,
     xp(p),min(p),p.expectedPoints]),s.news?.press,s.news?.views,s.calendar,Math.floor(s.at/300000)]);
 }

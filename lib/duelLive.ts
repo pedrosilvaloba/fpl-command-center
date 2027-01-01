@@ -1,7 +1,8 @@
 import {randomUUID} from "node:crypto";
 import {getRedis} from "./kv";
 import {liveBudget,quotaNotice,unlockReview,fingerprint,reserveLive} from "./liveReview";
-import {blindOrder} from "./duel";
+import {blindOrder,arbiterSchema,arbiterSystem,parseDuel} from "./duel";
+import {strategyGuide} from "./liveStrategy";
 import {makePlan,type TransferPlan} from "./transferplan";
 import {isValidSquad,type ScoredPlayer} from "./recommend";
 import type {Context} from "./weeklyLab";
@@ -16,7 +17,29 @@ Define tu o onze. Em bench indica exatamente quatro IDs distintos do plantel esc
 
 export type BlindMove={sell:number;buy:number};
 export type Selection={choice:string;swaps:BlindMove[];bench:number[];captain:number;vice:number;chip:string};
-export type BlindReport=Selection&NonNullable<ReturnType<typeof validBrief>>;
+export type MinuteCall={player:number;direction:"menos"|"mais";ref:number};
+export type BlindReport=Selection&NonNullable<ReturnType<typeof validBrief>>&{
+  roadmap:string;league:string;minutes:MinuteCall[];
+};
+export const strategistSystem=analystSystem+" "+strategyGuide+`
+As opções trazem projeções indicativas com onze refeito e sem chip. Escolhe livremente o onze, a braçadeira e até trocas próprias. Usa a série futuro de cada jogador a partir da próxima jornada para qualquer alternativa nova. Em roadmap explica uma ação concreta para a janela de 3 a 5 jornadas e a implicação até 8, com condição de revisão. Em league diz como a distância e a exposição aos rivais alteram ou mantêm a decisão. Até 280 caracteres cada.
+Em minutes só assinala mudanças relevantes de minutos que defendes com uma notícia datada individual, confrontada com o onze previsto. Identifica o jogador, a direção (menos/mais) e a ref numérica da notícia, também em refs. Até 4, ou [] quando há dúvida ou faltam fontes. Citar uma notícia não obriga a aceitá-la. Não confundas treino com lugar no onze. A fiabilidade das projeções é histórica, com regularização.`;
+export const liveJudgeSystem=arbiterSystem+" "+strategyGuide+`
+Em margem diz clara ou curta. Usa curta apenas se ambas forem defensáveis considerando agora, o calendário e o custo de oportunidade. Explica a diferença decisiva em reason e o que poderia inverter a escolha em counterargument. Compara os sinais individuais fornecidos e contesta qualquer ajuste de minutos frágil. Os campos ajuste e extraChipAgora são explicativos, não os somes a projeções que já os incluam.`;
+export const liveJudgeSchema={...arbiterSchema,required:[...arbiterSchema.required,"margem"],
+  properties:{...arbiterSchema.properties,margem:{type:"string",enum:["clara","curta"]}}};
+export function readLiveJudge(value:unknown){
+  if(!value||typeof value!=="object")return null;
+  const {margem,...raw}=value as Record<string,unknown>;
+  const decision=parseDuel(raw);
+  return decision&&(margem==="clara"||margem==="curta")?{...decision,margem}:null;
+}
+export function validStrategy(v:BlindReport,news:{ref:number;id?:number}[]){
+ return [v.roadmap,v.league].every(t=>typeof t==="string"&&!!t.trim()&&t.length<=440&&!/https?:|www\.|<[^>]+>/i.test(t))
+   &&Array.isArray(v.minutes)&&v.minutes.length<=4&&new Set(v.minutes.map(m=>m?.player)).size===v.minutes.length
+   &&v.minutes.every(m=>m&&Number.isSafeInteger(m.player)&&["mais","menos"].includes(m.direction)&&
+      v.refs.includes(m.ref)&&news.some(n=>n.ref===m.ref&&n.id===m.player));
+}
 const numeric=(a:number,b:number)=>a-b;
 export function rosterMenu(plans:TransferPlan[],seed:string){
  const key=(p:TransferPlan)=>[p.key==="wildcard"?"wc":"free",p.squad.map(id).sort(numeric).join(",")].join("-");
@@ -35,7 +58,10 @@ export function selectionSchema(menu:RosterMenu,chips:string[]){
   swaps:{type:"array",items:{type:"object",additionalProperties:false,required:["sell","buy"],properties:{sell:integer,buy:integer}}},
   bench:{type:"array",minItems:4,maxItems:4,items:integer},captain:integer,vice:integer,
   chip:{type:"string",enum:["auto","esperar",...chips.filter(ch=>["freehit","bboost","3xc"].includes(ch))]},
-  refs:{type:"array",items:integer},reason:{type:"string"},armband:{type:"string"},risk:{type:"string"},check:{type:"string"}};
+  refs:{type:"array",items:integer},reason:{type:"string"},armband:{type:"string"},risk:{type:"string"},check:{type:"string"},
+  roadmap:{type:"string"},league:{type:"string"},minutes:{type:"array",maxItems:4,items:{type:"object",
+    additionalProperties:false,required:["player","direction","ref"],
+    properties:{player:integer,direction:{type:"string",enum:["menos","mais"]},ref:integer}}}};
  return {type:"object",additionalProperties:false,required:Object.keys(properties),properties};
 }
 export function lineFor(lab:Context,menu:RosterMenu,pick:Selection){
@@ -120,7 +146,7 @@ export async function liveCall<T>(job:Job<T>){
    if(ok!==1)return quotaNotice(now,ok===-1,job.end);
    const response=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",cache:"no-store",
     signal:AbortSignal.timeout(38000),headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
-    body:JSON.stringify({model:"gpt-6-luna",store:false,reasoning_effort:"low",max_completion_tokens:job.role==="judge"?1500:2900,
+    body:JSON.stringify({model:"gpt-6-luna",store:false,reasoning_effort:"medium",max_completion_tokens:job.role==="judge"?2600:4400,
      messages:[{role:"system",content:job.system},{role:"user",content:JSON.stringify(job.data)}],
      response_format:{type:"json_schema",json_schema:{name:job.role,strict:true,schema:job.schema}}})});
    if(!response.ok){
@@ -129,7 +155,9 @@ export async function liveCall<T>(job:Job<T>){
      return await stop("Serviço de IA indisponível ("+response.status+")",response.status===429?300:120);
    }
    const payload=await response.json();
-   const answer=job.read(JSON.parse(payload.choices[0].message.content));
+   const first=payload.choices?.[0];
+   if(first?.finish_reason!=="stop"||first.message?.refusal||!first.message?.content)return await stop("Parecer incompleto");
+   const answer=job.read(JSON.parse(first.message.content));
    if(!answer)return await stop("Parecer inválido");
    if(Date.now()>=job.end)return "Prazo encerrado";
    const result={answer,tokens:Number(payload.usage?.total_tokens??0),at:Date.now()};

@@ -150,7 +150,7 @@ export function planDeferral(
   const freeNow = state.freeTransfers;
   // A FPL acumula até cinco. Com cinco já não há nada a ganhar em guardar
   // mais uma, e a pergunta deixa de fazer sentido.
-  if (freeNow >= 5) return null;
+  if (freeNow >= 5 || (opts.currentEvent ?? 0) >= 38) return null;
   const freeNextWeek = Math.min(5, freeNow + 1);
 
   const nowPlan = today.recommended;
@@ -161,6 +161,7 @@ export function planDeferral(
   const nextWeekState: SquadState = { ...state, freeTransfers: freeNextWeek };
   const deferred = planTransfers(scored, nextWeekState, {
     ...opts,
+    skipScenarios: true,
     currentEvent: (opts.currentEvent ?? 20) + 1,
   });
   const deferredPlan = deferred.recommended;

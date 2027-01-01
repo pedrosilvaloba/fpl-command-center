@@ -7,6 +7,7 @@ export const hash=(s:string)=>createHash("sha256").update(s).digest("hex");
 export const nonce=()=>randomBytes(24).toString("hex");
 export const stateKey=(token:string)=>"fpl:ask:v1:device:"+hash(token);
 const verifier=()=>process.env.FPL_CHAT_CODE_SHA256?.trim()??"";
+export const deviceSession=(token:string)=>({ key:stateKey(token),stamp:hash(verifier()) });
 export function validCode(raw:string,expected=verifier()){
  const code=raw.replace(/[\s-]/g,"").toUpperCase();
  return /^[A-Z0-9]{16}$/.test(code)&&/^[a-f0-9]{64}$/.test(expected)&&
@@ -16,11 +17,13 @@ export function configured(){return /^[a-f0-9]{64}$/.test(verifier());}
 export async function authenticated(token?:string){
  if(!configured()||!token||!/^[a-f0-9]{48}$/.test(token))return false;
  const db=getRedis();
- return !!db&&await db.get<string>(stateKey(token))===hash(verifier());
+ const {key,stamp}=deviceSession(token);
+ return !!db&&await db.get<string>(key)===stamp;
 }
 export async function enroll(){
  const token=nonce();
- if(!configured()||!await getRedis()?.set(stateKey(token),hash(verifier()),{ex:lifetime,nx:true}))throw Error("sessão");
+ const {key,stamp}=deviceSession(token);
+ if(!configured()||!await getRedis()?.set(key,stamp,{ex:lifetime,nx:true}))throw Error("sessão");
  return token;
 }
 export async function limit(key:string,max:number,seconds:number){
