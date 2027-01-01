@@ -123,7 +123,16 @@ export async function consult(s:AskSnapshot,i:Input,previous:Turn[],call:Provide
    .map(o=>({troca:o.moves[0],livresDepois:s.event<38?o.nextFT:null,saldo:o.bank,penalizacao:o.hit}));
  const allowed=[-1,...legal];
  const format=schema({headline:str,text:str,counter:str,watch:str,follow:str,pick:{type:"integer",enum:allowed},refs:numbers});
- const data={...context,pedido:intent,factos:facts,
+ // The optimiser may have revised its XI since the manager saw an
+ // earlier proposal. Club starts cannot settle a fantasy bench question.
+ const askBench=/\bbanco\b/i.test(i.question);
+ const inFantasy=(k:number,xi:number[],bench:number[])=>xi.includes(k)?"no onze FPL":bench.includes(k)?"no banco FPL":"fora do plantel FPL";
+ const roles=askBench?focus.map(k=>({
+   jogador:players.find(p=>p.id===k)?.name,
+   planoSemanalAtual:inFantasy(k,s.plan.xi.map(p=>p.element.id),s.plan.bench.map(p=>p.element.id)),
+   cenarios:facts.opcoes.filter(o=>o.apto).map(o=>({nome:o.label,papel:inFantasy(k,o.onze,o.banco),chip:o.chip}))
+ })):undefined;
+ const data={...context,pedido:intent,factos:facts,papelNaFantasy:roles,
    ...(oneTarget===undefined?{}:{umaUnicaTroca:{entrada:oneTarget,opcoesValidadas:direct}}),fontesPermitidas:sources.map((_,j)=>j+1)};
  const validate=(v:unknown)=>{
     const parsed=parseAdvice(v,allowed,sources.length);
@@ -135,10 +144,11 @@ export async function consult(s:AskSnapshot,i:Input,previous:Turn[],call:Provide
  };
  const benchNote=" Em impactoBanco, starts são as jornadas futuras em que o reforço entraria no onze de fantasy, não confirmações de titularidade no clube. Para uma compra no banco, compara o mesmo onze agora e a alternativa de manter o jogador indicado em keep. horizons mede o ganho acumulado de comprar face a manter esse jogador durante TODO o período, não face a comprar na próxima jornada. A menos de substituição automática, não há pontos do banco esta semana sem Bench Boost. Se puderes comprar depois ao mesmo preço, sem penalização e sem outras mudanças, o plantel futuro será igual. Não atribuas ao reforço o ganho de todo o plano.";
  const extra=facts.opcoes.some(o=>o.impactoBanco.length)?benchNote:"";
+ const roleNote=askBench?" Se a pergunta é sobre comprar ou esperar e ficar no banco, responde primeiro sobre o banco do próprio utilizador na Fantasy. Usa papelNaFantasy para dizer se o jogador está no onze, no banco ou fora do plantel no plano atual e na alternativa de compra. Se o plano atual for diferente da premissa, explica a diferença sem negar o que o utilizador viu antes. Responde também ao cenário hipotético de o deixar no banco, incluindo substituições automáticas ou Bench Boost quando aplicável. Não uses minutos ou previsão de titularidade no clube como prova de inclusão no onze FPL. Não inventes adiamentos ou uma futura entrada no onze.":"";
  const singleNote=oneTarget===undefined?"":" O pedido é de UMA ÚNICA troca. Usa umaUnicaTroca.opcoesValidadas para o cenário pedido. Se existir uma opção, indica explicitamente a saída viável e o saldo de livres na jornada seguinte se aplicável. As trocasSugeridasDaApp são um conjunto e não obrigam a manter o emparelhamento exibido. Nunca substituas uma troca por duas. Se nenhuma for possível, explica a restrição e não inventes uma venda.";
- const first=await request("analyst",guidelines+consistent+extra+singleNote,data,format,validate);
+ const first=await request("analyst",guidelines+consistent+extra+singleNote+roleNote,data,format,validate);
  if(!first)throw Error("resposta inválida");
- const checked=await request("review",review+consistent+extra+singleNote,{...data,parecer:first},format,validate).catch(()=>null);
+ const checked=await request("review",review+consistent+extra+singleNote+roleNote,{...data,parecer:first},format,validate).catch(()=>null);
  const decision=checked??first;
  const {refs:citations,...body}=decision;
  const answer:AskAnswer={...base(s,i),...body,plans,players:cards,reviewed:!!checked,
