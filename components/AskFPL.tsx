@@ -41,9 +41,10 @@ async function requestJSON(body:object,extra:Record<string,string>={}){
   }
   return data;
 }
+const addressFragment=()=>/^#perguntar[.]([a-f0-9]{64})$/.exec(location.hash)?.[1];
 function enter(){
   if(opening)return opening;
-  const key=/^#perguntar[.]([a-f0-9]{64})$/.exec(location.hash)?.[1];
+  const key=addressFragment();
   if(!key){
     if(!transient)try{transient=sessionStorage.getItem(fallbackKey)||"";}catch{}
     return;
@@ -277,6 +278,7 @@ function Conversation({ config }: { config: AskConfig }) {
     async function check() {
       if (ignore||checking||lock.current || document.visibilityState === "hidden") return;
       checking=true;
+      const startedWithAddress=!!addressFragment();
       const current = ++generation.current;
       try{
         const session = await post({session:true}).catch(e=>{
@@ -309,7 +311,12 @@ function Conversation({ config }: { config: AskConfig }) {
           restored.current = true;
           if(saved.last?.answer?.thread)setTurns(old=>old.length?old:[saved.last]);
         }
-      }finally{checking=false;}
+      }finally{
+        checking=false;
+        // A same-page navigation can arrive during the anonymous session
+        // probe. Recheck that new address once without retrying failures.
+        if(!ignore&&!startedWithAddress&&addressFragment())void check();
+      }
     }
     void check();
     const timer=pendingUntil&&!unlocked?window.setInterval(check,5000):null;
