@@ -62,6 +62,9 @@ export async function publishAsk(s:AskSnapshot,unlocked:boolean):Promise<AskConf
    await db.set(key,data,{nx:true,ex:Math.max(1,Math.min(3000,Math.ceil((Date.parse(s.deadline)-Date.now())/1000)))});
  }
  if(s.event===19&&s.deadline.startsWith("2027-01-01"))await db.set("fpl:ask:v1:check19:latest",snapshot,{ex:900}).catch(()=>null);
+ // The mobile app can be suspended for longer than the current source
+ // lifetime. Only the server can publish a replacement for the same deadline.
+ await db.set(prefix+"current:"+s.event+":"+s.deadline,snapshot,{ex:3000}).catch(()=>null);
  const move=s.plan.moves[0];
  const reserve=!s.chip&&s.plan.bench.find(p=>s.plan.moves.some(m=>id(m.in)===id(p)));
  const prompt=reserve?{id:id(reserve),text:"Porque comprar "+reserve.element.web_name+" se fica no banco? E se esperar?"}:
@@ -77,4 +80,14 @@ export async function readSource(key:string){
  if(!data)return null;
  const s=JSON.parse(gunzipSync(Buffer.from(data,"base64"),{maxOutputLength:16_000_000}).toString()) as AskSnapshot;
  return readySource(s,Date.now())?s:null;
+}
+
+export async function freshAsk(event:unknown,deadline:unknown){
+ const db=getRedis();
+ if(!db||typeof event!=="number"||!Number.isInteger(event)||event<1||event>38||
+    typeof deadline!=="string"||deadline.length>32||!(Date.parse(deadline)>Date.now()))return;
+ const key=await db.get<string>(prefix+"current:"+event+":"+deadline);
+ if(!key)return;
+ const source=await readSource(key);
+ if(source?.event===event&&source.deadline===deadline)return {key,source};
 }

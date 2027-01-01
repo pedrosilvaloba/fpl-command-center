@@ -21,15 +21,58 @@ type Pair = { url: string; until: number };
 type Action = Question | "logout" | "activate" | "pair" | "continue" | "connect";
 type Pending = {phrase:string;until:number};
 type Device = {id:string;phrase:string};
-async function post(body: object) {
-  const response = await fetch("/api/ask", {
-    method: "POST", cache: "no-store", credentials: "same-origin", redirect: "error",
-    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+// A personal app address opens directly on the conversation. The private
+// part never goes to the page server, the URL history or the model.
+let opening:Promise<void>|undefined;
+let transient="";
+const fallbackKey="fpl-questions-tab-v1";
+function clearReader(){
+  transient="";
+  try{sessionStorage.removeItem(fallbackKey);}catch{}
+}
+async function requestJSON(body:object,extra:Record<string,string>={}){
+  const response=await fetch("/api/ask",{
+    method:"POST",cache:"no-store",credentials:"same-origin",redirect:"error",
+    headers:{"Content-Type":"application/json",...extra},body:JSON.stringify(body)
   });
-  const data = await response.json().catch(() => null);
-  if (!response.ok || !data || data.error) {
-    throw Object.assign(new Error(data?.error || "Não foi possível concluir o pedido. Tenta novamente."), { status: response.status });
+  const data=await response.json().catch(()=>null);
+  if(!response.ok||!data||data.error){
+    throw Object.assign(new Error(data?.error||"Não foi possível concluir o pedido. Tenta novamente."),{status:response.status});
   }
+  return data;
+}
+function enter(){
+  if(opening)return opening;
+  const key=/^#perguntar[.]([a-f0-9]{64})$/.exec(location.hash)?.[1];
+  if(!key){
+    if(!transient)try{transient=sessionStorage.getItem(fallbackKey)||"";}catch{}
+    return;
+  }
+  opening=(async()=>{
+    const landing=()=>document.getElementById("perguntar")?.scrollIntoView({block:"start"});
+    landing();
+    const session=await requestJSON({session:true}).catch(()=>null);
+    if(!session?.active){
+      const token=await requestJSON({direct:true},{"x-fpl-address":key});
+      if(!/^[a-f0-9]{48}$/.test(token.reader))throw Error("Não foi possível abrir a conversa.");
+      clearReader();
+      const saved=await requestJSON({session:true}).catch(()=>null);
+      // Private in-app browsers can refuse even a first-party cookie. Use
+      // the isolated, question-only device instead, never the address key.
+      if(!saved?.active){
+        transient=token.reader;
+        try{sessionStorage.setItem(fallbackKey,transient);}catch{}
+      }
+    }else clearReader();
+    history.replaceState(history.state,"",location.pathname+location.search+"#perguntar");
+    requestAnimationFrame(landing);
+  })().finally(()=>{opening=undefined;});
+  return opening;
+}
+async function post(body:object){
+  await enter();
+  const data=await requestJSON(body,transient?{"x-fpl-reader":transient}:{});
+  if("logout" in body)clearReader();
   return data;
 }
 const input = "w-full min-w-0 rounded-lg border border-border-strong bg-surface px-3 py-2 text-base text-text placeholder:text-text-muted focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25";
@@ -124,6 +167,9 @@ export default function AskFPL({ config }: { config: AskConfig }) {
 
 function Conversation({ config }: { config: AskConfig }) {
   const [unlocked, setUnlocked] = useState(config.unlocked);
+  const [direct,setDirect]=useState(false);
+  const [checked,setChecked]=useState(config.unlocked);
+  const refreshed=useRef(false);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [clarify, setClarify] = useState<Turn | null>(null);
   const [draft, setDraft] = useState("");
@@ -233,7 +279,10 @@ function Conversation({ config }: { config: AskConfig }) {
       checking=true;
       const current = ++generation.current;
       try{
-        const session = await post({session:true}).catch(()=>null);
+        const session = await post({session:true}).catch(e=>{
+          if(!ignore&&e?.status===403)setError(e.message);
+          return null;
+        });
         if (ignore || current !== generation.current || !session) return;
         if(session.activated){
           const confirmed=await post({session:true}).catch(()=>null);
@@ -241,6 +290,8 @@ function Conversation({ config }: { config: AskConfig }) {
           if(!confirmed?.active){setError("Não foi possível guardar a sessão neste navegador.");return;}
           setError("");setNotice("Dispositivo ligado.");
         }
+        setChecked(true);
+        setDirect(session.direct===true);
         setUnlocked(session.active === true);
         if (!session.active) {
           setPending(session.pending??null);
@@ -249,7 +300,7 @@ function Conversation({ config }: { config: AskConfig }) {
         }
         setPending(null); setCode("");
         const [list,saved] = await Promise.all([
-          post({devices:true}).catch(()=>null),
+          session.direct?null:post({devices:true}).catch(()=>null),
           restored.current ? null : post({resume:true,snapshot:config.snapshot}).catch(()=>null)
         ]);
         if(ignore || current !== generation.current)return;
@@ -262,12 +313,14 @@ function Conversation({ config }: { config: AskConfig }) {
     }
     void check();
     const timer=pendingUntil&&!unlocked?window.setInterval(check,5000):null;
+    window.addEventListener("hashchange",check);
     window.addEventListener("focus", check);
     window.addEventListener("pageshow", check);
     document.addEventListener("visibilitychange", check);
     return () => {
       ignore = true;
       if(timer!==null)window.clearInterval(timer);
+      window.removeEventListener("hashchange",check);
       window.removeEventListener("focus", check);
       window.removeEventListener("pageshow", check);
       document.removeEventListener("visibilitychange", check);
@@ -299,7 +352,7 @@ function Conversation({ config }: { config: AskConfig }) {
         reset(); setBusy("A bloquear…");
         const result = await post({ logout: true });
         if (!("ok" in result && result.ok)) throw new Error("Não foi possível bloquear. Tenta novamente.");
-        setUnlocked(false); return;
+        setUnlocked(false);setDirect(false);return;
       }
       if (request === "connect") {
         setBusy("A pedir acesso…");await connect();return;
@@ -333,7 +386,18 @@ function Conversation({ config }: { config: AskConfig }) {
       cancelQueued();
       // Only the server can decide whether this window has an active session.
       setBusy("A analisar a tua equipa…");
-      const answer: AskAnswer = await post({ snapshot: config.snapshot, ...request });
+      const payload={snapshot:config.snapshot,event:config.event,deadline:config.deadline,...request};
+      const answer:AskAnswer=await post({...payload,refresh:refreshed.current}).catch(async e=>{
+        // 412 is returned only BEFORE inference. Never replay a timeout.
+        if(e?.status!==412||Date.parse(config.deadline)<=Date.now())throw e;
+        setBusy("A atualizar os dados da jornada…");
+        const page=await fetch("/?view=hoje",{cache:"no-store",credentials:"same-origin"});
+        if(!page.ok)throw e;
+        await page.text();
+        refreshed.current=true;
+        setBusy("A analisar a tua equipa…");
+        return post({...payload,refresh:true});
+      });
       if (!Array.isArray(answer.options)) throw new Error("Não recebi a análise. Tenta novamente.");
       setUnlocked(true);setPending(null);setNotice("");restored.current=true;
       if (answer.options.length) {
@@ -357,7 +421,8 @@ function Conversation({ config }: { config: AskConfig }) {
             return;
           }
         }
-        if (e.status === 409) setStale(true);
+        if (e.status === 410 && typeof request!=="string") {setTurns([]);setClarify(null);}
+        if (e.status === 409||e.status===412) setStale(true);
       }
       setError(e instanceof Error && !(e instanceof TypeError) ? e.message : "Não foi possível ligar à aplicação. Tenta novamente.");
     } finally { lock.current = false; setBusy(""); }
@@ -379,13 +444,13 @@ function Conversation({ config }: { config: AskConfig }) {
     </header>
     <p className="text-xs text-text-muted">{freeLabel(config.free)} · {money(config.bank)} disponíveis · Fecho a {date(config.deadline)} em Lisboa</p>
     {notice&&<p role="status" className="text-sm font-semibold text-accent">{notice}</p>}
-    {unlocked&&devices.length>0&&<div className="rounded-lg border border-border p-3 text-xs">
+    {unlocked&&!direct&&devices.length>0&&<div className="rounded-lg border border-border p-3 text-xs">
       <b>Pedidos de acesso à tua IA</b>
       <p>Autoriza apenas o pedido que vês no teu outro dispositivo. Ignora os restantes.</p>
       {devices.map(d=><button type="button" className={button+" my-1 block"} key={d.id} disabled={!!busy}
         onClick={()=>approveDevice(d)}>Autorizar {d.phrase}</button>)}
     </div>}
-    {!unlocked&&<div className="text-xs leading-relaxed">
+    {checked&&!unlocked&&<div className="text-xs leading-relaxed">
       {pending?<div className="space-y-1 rounded-lg border border-border p-3" role="status">
         <p>Autoriza este dispositivo uma vez numa janela com acesso à conversa.</p>
         <strong className="block text-base">{pending.phrase}</strong>
@@ -401,7 +466,7 @@ function Conversation({ config }: { config: AskConfig }) {
         </form>
       </details>
     </div>}
-    {unlocked && <details className="text-xs leading-relaxed">
+    {unlocked && !direct && <details className="text-xs leading-relaxed">
       <summary className="cursor-pointer py-1 font-semibold text-accent">Ligar outro dispositivo</summary>
       <p className="my-1">No outro dispositivo, escolhe «ligar este dispositivo». Volta aqui para confirmar o pedido. Também podes criar uma ligação privada de uso único. Quem a abrir pode usar a tua IA.</p>
       <button type="button" className={link} onClick={()=>void post({devices:true}).then(r=>{setDevices(r.devices);setNotice(r.devices.length?"":"Sem pedidos pendentes.");}).catch(()=>setError("Não foi possível verificar os pedidos."))}>Ver pedidos de acesso</button>
@@ -439,7 +504,9 @@ function Conversation({ config }: { config: AskConfig }) {
     </div>
     {!clarify && !stale && <form className="space-y-2" onSubmit={e => {
       e.preventDefault();
-      if (draft.trim()) send({ question: draft.trim(), selected: selected.map(p => p.id), allowHit, thread: last?.answer.thread });
+      const ids=selected.map(p=>p.id);
+      if(!ids.length&&config.prompt&&draft.trim()===config.prompt.text)ids.push(config.prompt.id);
+      if (draft.trim()) send({ question: draft.trim(), selected:ids, allowHit, thread: last?.answer.thread });
     }}>
       <fieldset className="min-w-0 space-y-2" disabled={!!busy}>
         {!draft && !last && !selected.length && <div className="flex flex-wrap gap-1.5">

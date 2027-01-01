@@ -209,3 +209,32 @@ test("a continuação numa janela já ligada preserva a sessão e não consome c
  assert.equal(values.get(receiver.key),receiver.stamp);
  assert.equal(values.has(link)||values.has(payload),false);
 });
+
+import {directKey,directScope,isQuestionAction,openDirect,verifyDirect} from "../lib/askDirect";
+test("o acesso pessoal para perguntas funciona em janelas isoladas sem dar poderes de gestão",async()=>{
+ const data=new Map<string,string>();
+ const db={get:async(k:string)=>data.get(k),set:async(k:string,v:string,opts:{nx:boolean;ex:number})=>{
+  assert.ok(opts.nx);assert.equal(opts.ex,lifetime);if(data.has(k))return null;
+  data.set(k,v);return "OK";
+ }} as unknown as StoreType;
+ const address=secret(),scope=hash(address);
+ assert.equal(await openDirect(db,secret(),scope),undefined);
+ assert.equal(await openDirect(db,address,""),undefined);
+ assert.equal(await openDirect(db,address,scope+"."+(Date.now()-1)),undefined);
+ const id=await openDirect(db,address,scope),other=await openDirect(db,address,scope);
+ assert.ok(id&&other&&other!==id);
+ assert.equal(await verifyDirect(db,id,scope),id);
+ assert.equal(await verifyDirect(db,id,secret()),undefined);
+ assert.equal(await verifyDirect(db,other,scope),other);
+ assert.notEqual(lastKey(directScope(id)),lastKey(id));
+ assert.notEqual(lastKey(directScope(id)),lastKey(directScope(other)));
+ assert.equal(data.has(deviceSession(id).key),false);
+ assert.equal(JSON.stringify([...data]).includes(address),false);
+ assert.equal(isQuestionAction({question:"E o banco?"}),true);
+ for(const op of ["devices","pair","approve","claim","connect","probe","code","invite"]){
+  assert.equal(isQuestionAction({[op]:true,question:"teste"}),false);
+ }
+ data.delete(directKey(id));
+ assert.equal(await verifyDirect(db,id,scope),undefined);
+ assert.equal(await verifyDirect(db,other,scope),other);
+});

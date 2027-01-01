@@ -77,7 +77,7 @@ export async function consult(s:AskSnapshot,i:Input,previous:Turn[],call:Provide
    const onBench=ambiguous[0].filter(p=>s.plan.moves.some(m=>m.in.element.id===p.id)&&
       s.plan.bench.some(x=>x.element.id===p.id));
    if(ambiguous.length!==1||onBench.length!==1||i.selected.length||
-      !/\bbanco\b/i.test(i.question)||!/(?:suger|recomend|prop[oõ]|propost|plano)/i.test(i.question))
+      !/\bbanco\b/i.test(i.question)||!/(?:suger|recomend|prop[oõ]|propost|plano|(?:comprar|contratar|trazer).{1,55}fica(?:r)? no banco)/i.test(i.question))
      return clarify("Qual destes jogadores queres analisar?",ambiguous[0]);
    if(!mentioned.includes(onBench[0].id))mentioned.push(onBench[0].id);
  }

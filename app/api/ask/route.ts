@@ -1,3 +1,4 @@
+import {directCookie,directKey,directScope,isQuestionAction,openDirect,verifyDirect} from "@/lib/askDirect";
 import {NextRequest,NextResponse} from "next/server";
 import {getRedis} from "@/lib/kv";
 import {Busy,askProvider} from "@/lib/askProvider";
@@ -6,7 +7,7 @@ import {askCookie,authenticated,configured,deviceSession,enroll,hash,lifetime,li
 import {issueInvite,pairSeconds,transferSeconds,redeemInvite} from "@/lib/askInvite";
 import {approve,claim,connectDevice,pendingCookie,cookieSeconds,requests,waiting} from "@/lib/askDevice";
 import {carry,lastKey,receive,receiveActive,resume,saveLast,scopeFor} from "@/lib/askResume";
-import {readSource,readySource} from "@/lib/askSnapshot";
+import {freshAsk,readSource,readySource} from "@/lib/askSnapshot";
 import {consult} from "@/lib/askCoach";
 import type {Turn} from "@/lib/askContext";
 import type {AskAnswer} from "@/lib/askTypes";
@@ -116,13 +117,29 @@ export async function POST(req:NextRequest){
   if(!body)return fail("Pedido inválido.");
   const db=getRedis();
   if(!db||!configured()||!process.env.OPENAI_API_KEY)return missing();
-  const token=req.cookies.get(askCookie)?.value;
+  const owner=req.cookies.get(askCookie)?.value;
+  const reader=req.headers.get("x-fpl-reader")||req.cookies.get(directCookie)?.value;
+  const ip=(req.headers.get("x-vercel-forwarded-for")??req.headers.get("x-forwarded-for")??"unknown").split(",")[0].trim();
+  if(body.direct===true){
+    if(!await limit("entry:"+hash(ip),24,600))return fail("Aguarda um momento antes de voltar a entrar.",429);
+    const id=await openDirect(db,req.headers.get("x-fpl-address")??"");
+    if(!id)return fail("O endereço privado da app deixou de ser válido.",403);
+    const res=reply({reader:id});
+    res.cookies.set(directCookie,id,{httpOnly:true,secure:true,sameSite:"lax",path:"/",maxAge:lifetime});
+    return res;
+  }
   if(body.logout===true){
-    if(token&&/^[a-f0-9]{48}$/.test(token))await db.del(stateKey(token),lastKey(token));
-    return access("");
+    if(owner&&/^[a-f0-9]{48}$/.test(owner))await db.del(stateKey(owner),lastKey(owner));
+    for(const id of new Set([reader,req.cookies.get(directCookie)?.value])){
+      if(id&&/^[a-f0-9]{48}$/.test(id))await db.del(directKey(id),lastKey(directScope(id)));
+    }
+    const res=access("");
+    res.cookies.set(directCookie,"",{httpOnly:true,secure:true,sameSite:"lax",path:"/",maxAge:0});
+    return res;
   }
   if(body.session===true||body.claim===true||body.connect===true){
-    if(await authenticated(token))return reply({active:true});
+    if(await authenticated(owner))return reply({active:true});
+    if(await verifyDirect(db,reader))return reply({active:true,direct:true});
     const secret=req.cookies.get(pendingCookie)?.value;
     if(secret){
       // An approved device can be recovered after Safari or the PWA has
@@ -134,7 +151,6 @@ export async function POST(req:NextRequest){
     }
     if(body.connect!==true)return reply({active:false});
   }
-  const ip=(req.headers.get("x-vercel-forwarded-for")??req.headers.get("x-forwarded-for")??"unknown").split(",")[0].trim();
   if(body.connect===true){
     if(!await limit("connect:"+hash(ip),5,300)||!await limit("connect-all",20,300))
       return fail("Há vários pedidos de ligação. Tenta novamente dentro de cinco minutos.",429);
@@ -155,8 +171,8 @@ export async function POST(req:NextRequest){
       return fail("Este navegador não guardou a sessão de teste. Permite cookies ou usa outro navegador. A ligação não foi utilizada.",403);
     if(!await limit("unlock:"+hash(ip),8,600))return fail("Muitas tentativas. Tenta novamente dentro de dez minutos.",429);
     if(typeof body.invite==="string"){
-      if(token&&await authenticated(token)){
-        if(body.continueHere===true)await receiveActive(db,body.invite,token);
+      if(owner&&await authenticated(owner)){
+        if(body.continueHere===true)await receiveActive(db,body.invite,owner);
         return reply({ok:true});
       }
       const next=nonce();
@@ -168,7 +184,10 @@ export async function POST(req:NextRequest){
     if(!validCode(body.code))return fail("O código não está correto. Confirma os 16 caracteres.",403);
     return access(await enroll());
   }
-  if(!token||!await authenticated(token))return fail("Abre a ligação privada para ativar a conversa neste dispositivo.",401);
+  const personal=owner&&await authenticated(owner)?owner:undefined;
+  const direct=!personal&&isQuestionAction(body)?await verifyDirect(db,reader):undefined;
+  const token=personal||(direct&&directScope(direct));
+  if(!token)return fail("Esta janela ainda não tem acesso à conversa.",401);
   if(body.devices===true)return reply({devices:await requests(db)});
   if(typeof body.approve==="string")return await approve(db,body.approve,token)?reply({ok:true}):fail("O pedido expirou. Volta a pedir acesso na app.",410);
   if(body.forget===true){await db.del(lastKey(token));return reply({ok:true});}
@@ -193,20 +212,23 @@ export async function POST(req:NextRequest){
     return fail("Confirma a pergunta e seleciona no máximo quatro jogadores.");
   if(/\bsk-[a-zA-Z0-9_-]{18,}|bearer\s+\S{12}|\b[a-f0-9]{64}\b|#ativar=/i.test(question)||validCode(question))
     return fail("Não incluas códigos de acesso ou chaves na pergunta.");
-  const scope=scopeFor(token,snapshot);
+  const replacement=body.refresh===true?await freshAsk(body.event,body.deadline):undefined;
+  const current=replacement?.key??snapshot;
+  const scope=scopeFor(token,current);
   const requestId=hash(JSON.stringify([thread??"",question.trim(),selected,allowHit]));
   const cached=scope+"reply:"+requestId;
-  const source=await readSource(snapshot);
-  if(!source)return stale();
+  const source=replacement?.source??await readSource(snapshot);
+  if(!source)return fail("Os dados da jornada precisam de ser atualizados.",412);
   if(selected.some(k=>!source.pool.some(p=>p.element.id===k)))return fail("Confirma os jogadores.");
   const previous=await db.get<AskAnswer>(cached);
   if(previous)return reply(previous);
-  const lock=scope+"busy",owner=nonce();
-  if(!await db.set(lock,owner,{nx:true,ex:118}))return fail("Já há uma pergunta em análise. Tenta novamente daqui a pouco.",429);
+  const lock=scope+"busy",holder=nonce();
+  if(!await db.set(lock,holder,{nx:true,ex:118}))return fail("Já há uma pergunta em análise. Tenta novamente daqui a pouco.",429);
   try{
    const already=await db.get<AskAnswer>(cached);if(already)return reply(already);
+   if(thread&&replacement)await resume(db,token,source,current);
    const archive=thread?await db.get<Turn[]>(scope+"memory:"+thread):[];
-   if(!archive)return stale();
+   if(!archive)return fail("A conversa anterior expirou. Podes enviar a pergunta numa nova conversa.",410);
    if(!await limit("device:"+hash(token),10,60))return fail("Demasiadas perguntas seguidas. Tenta daqui a um minuto.",429);
    const call=askProvider(source);
    const nowThread=nonce();
@@ -222,7 +244,7 @@ export async function POST(req:NextRequest){
      request:{question:question.trim(),selected,allowHit},answer,memory
    }).catch(()=>null);
    return reply(answer);
-  }finally{await db.eval(unlockReview,[lock],[owner]).catch(()=>null);}
+  }finally{await db.eval(unlockReview,[lock],[holder]).catch(()=>null);}
  }catch(e){
    if(e instanceof Busy)return fail("A IA atingiu um limite do serviço. Tenta novamente mais tarde.",429);
    return fail("A IA não conseguiu validar a resposta. A equipa ficou inalterada. Tenta novamente.",503);
