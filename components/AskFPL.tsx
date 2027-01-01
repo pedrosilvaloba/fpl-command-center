@@ -140,11 +140,16 @@ function Conversation({ config }: { config: AskConfig }) {
   const answerBox = useRef<HTMLDivElement>(null);
   const searchBox = useRef<HTMLInputElement>(null);
   const accessBox = useRef<HTMLDivElement>(null);
+  const activation = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
   const last = turns.at(-1);
   const matches = useMemo(() => search ? suggestPlayers(search, config.players).filter(p =>
     !selected.some(s => s.id === p.id)) : [], [search, config.players, selected]);
   function focusEditor() { requestAnimationFrame(() => editor.current?.focus()); }
+  function showActivation() {
+    activation.current?.focus({ preventScroll: true });
+    accessBox.current?.scrollIntoView({ block: "center" });
+  }
   function reset() {
     setTurns([]); setClarify(null); setDraft(""); setSelected([]); setAllowHit(false);
     setSearch(null); setPair(null); setCode(""); setError("");
@@ -153,7 +158,7 @@ function Conversation({ config }: { config: AskConfig }) {
     // Keep the draft and player selection, but never reuse a previous
     // device's conversation thread after activation.
     setUnlocked(false); setPair(null); setTurns([]); setClarify(null);
-    requestAnimationFrame(() => accessBox.current?.focus());
+    requestAnimationFrame(showActivation);
   }
   useEffect(() => {
     if (!pair) return;
@@ -165,8 +170,8 @@ function Conversation({ config }: { config: AskConfig }) {
     // when returning from activation in another tab, outside the menu load.
     let ignore = false;
     async function check() {
-      if (lock.current) return;
-      const current = generation.current;
+      if (lock.current || document.visibilityState === "hidden") return;
+      const current = ++generation.current;
       const session = await post({ session: true }).catch(() => null);
       if (ignore || current !== generation.current || !session) return;
       setUnlocked(session.active === true);
@@ -175,9 +180,16 @@ function Conversation({ config }: { config: AskConfig }) {
     }
     if (!config.unlocked) void check();
     window.addEventListener("focus", check);
-    return () => { ignore = true; window.removeEventListener("focus", check); };
+    window.addEventListener("pageshow", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      ignore = true;
+      window.removeEventListener("focus", check);
+      window.removeEventListener("pageshow", check);
+      document.removeEventListener("visibilitychange", check);
+    };
   }, [config.unlocked]);
-  async function send(request: Action) {
+  async function send(request: Action, activationValue?: string) {
     if (lock.current) return;
     lock.current = true; generation.current++; setError("");
     try {
@@ -198,19 +210,22 @@ function Conversation({ config }: { config: AskConfig }) {
       if (request === "activate") {
         setBusy("A ativar…");
         const start = window.location.origin + activationPath;
-        const value = code.trim();
-        setCode("");
+        const value = (activationValue ?? code).trim();
+        let payload: { invite: string } | { code: string };
         if (value.startsWith(start) && /^[a-f0-9]{64}$/.test(value.slice(start.length))) {
-          await post({ invite: value.slice(start.length) });
+          payload = { invite: value.slice(start.length) };
         } else if (/^[a-z0-9]{16}$/i.test(codeChars(value))) {
-          await post({ code: codeChars(value) });
-        } else throw new Error("Cola a ligação privada completa desta aplicação ou o código de recuperação.");
+          payload = { code: codeChars(value) };
+        } else throw new Error("Copia a ligação privada completa a partir da mensagem ou do botão «Copiar ligação para a app».");
+        await post({ probe: true });
+        await post({ ...payload, probe: true });
+        setCode("");
       }
       setBusy("A verificar o acesso…");
       if ((await post({ session: true })).active !== true) {
         expired();
         throw new Error(request === "activate" ? "Verifica se o navegador permite cookies." :
-          "Abre a ligação privada neste navegador. O rascunho fica aqui e a pergunta ainda não foi enviada.");
+          "Esta janela ainda não tem acesso. Cola aqui a ligação privada para continuar. O rascunho fica guardado nesta janela.");
       }
       setUnlocked(true); setCode("");
       if (request === "activate" || request === "check") { focusEditor(); return; }
@@ -235,6 +250,16 @@ function Conversation({ config }: { config: AskConfig }) {
       setError(e instanceof Error && !(e instanceof TypeError) ? e.message : "Não foi possível ligar à aplicação. Tenta novamente.");
     } finally { lock.current = false; setBusy(""); }
   }
+  async function pasteAndActivate() {
+    if (lock.current) return;
+    try {
+      const value = await navigator.clipboard.readText();
+      await send("activate", value);
+    } catch {
+      showActivation();
+      setError("Toca no campo, escolhe «Colar» e depois «Ativar conversa».");
+    }
+  }
   function selectPlayer(p: AskPlayer) {
     if (selected.length >= 4) return;
     setSelected([...selected, p]); setSearch(null); focusEditor();
@@ -251,18 +276,20 @@ function Conversation({ config }: { config: AskConfig }) {
       </div>
     </header>
     <p className="text-xs text-text-muted">{freeLabel(config.free)} · {money(config.bank)} disponíveis · Fecho a {date(config.deadline)} em Lisboa</p>
-    {!unlocked && <div ref={accessBox} tabIndex={-1} className="space-y-1 rounded-lg border border-border bg-surface p-3 text-xs leading-relaxed">
-      <p className="font-bold">Ativa a conversa neste dispositivo</p>
-      <p>Abre a tua ligação privada neste navegador. Se já tens acesso noutro dispositivo, usa «Ligar outro dispositivo» na conversa.</p>
-      <button type="button" className={link} disabled={!!busy} onClick={() => send("check")}>Já ativei neste navegador</button>
+    {!unlocked && <div ref={accessBox} tabIndex={-1} className="space-y-2 rounded-lg border border-border bg-surface p-3 text-xs leading-relaxed">
+      <label htmlFor="fpl-access" className="block text-sm font-bold">Ativar conversa</label>
+      <p>Copia a ligação privada da mensagem e cola-a aqui. Se usas o ícone no iPhone, ativa a conversa na app aberta pelo ícone.</p>
+      <form className="space-y-2" onSubmit={e => { e.preventDefault(); if(code.trim()) void send("activate"); else void pasteAndActivate(); }}>
+        <input id="fpl-access" ref={activation} type="password" autoComplete="off" spellCheck={false} autoCapitalize="none"
+          placeholder="Cola a ligação privada" className={input} value={code} disabled={!!busy} maxLength={300}
+          onChange={e => {setError(""); setCode(e.target.value);}} />
+        <button type="submit" className={primary + " w-full"} disabled={!!busy}>{code.trim() ? "Ativar conversa" : "Colar e ativar"}</button>
+      </form>
+      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+      <button type="button" className={link} disabled={!!busy} onClick={() => send("check")}>Verificar se já tenho acesso</button>
       <details>
-        <summary className="cursor-pointer py-1 font-semibold">Colar ligação ou recuperar acesso</summary>
-        <form className="space-y-2 py-2" onSubmit={e => { e.preventDefault(); send("activate"); }}>
-          <label htmlFor="fpl-access" className="block">Ligação privada ou código de recuperação</label>
-          <input id="fpl-access" type="password" autoComplete="off" spellCheck={false} autoCapitalize="none"
-            className={input} value={code} disabled={!!busy} maxLength={300} onChange={e => setCode(e.target.value)} />
-          <button type="submit" className={button} disabled={!!busy || !code.trim()}>Ativar neste dispositivo</button>
-        </form>
+        <summary className="cursor-pointer py-1 font-semibold">Já ativei noutra janela</summary>
+        <p>Na janela com acesso, usa «Ligar outro dispositivo» e «Criar ligação privada». Copia a nova ligação e cola-a aqui em dez minutos. Também podes usar o código de recuperação neste campo.</p>
       </details>
     </div>}
     {unlocked && <details className="text-xs leading-relaxed">
@@ -299,6 +326,7 @@ function Conversation({ config }: { config: AskConfig }) {
     </div>
     {!clarify && !stale && <form className="space-y-2" onSubmit={e => {
       e.preventDefault();
+      if (!unlocked) { showActivation(); return; }
       if (draft.trim()) send({ question: draft.trim(), selected: selected.map(p => p.id), allowHit, thread: last?.answer.thread });
     }}>
       <fieldset className="min-w-0 space-y-2" disabled={!!busy}>
@@ -333,7 +361,7 @@ function Conversation({ config }: { config: AskConfig }) {
             <input type="checkbox" className="size-4 accent-accent" checked={allowHit} onChange={e => setAllowHit(e.target.checked)} />
             Simular também −4 pts
           </label>
-          <button type="submit" className={primary + " ml-auto"} disabled={!draft.trim() || !!busy}>Perguntar</button>
+          <button type="submit" className={(unlocked ? primary : button) + " ml-auto"} disabled={!draft.trim() || !!busy}>{unlocked?"Perguntar":"Ativar para perguntar"}</button>
         </div>
         {search !== null && <div className="space-y-1">
           <input type="search" ref={searchBox} className={input} placeholder="Nome do jogador ou nome e clube"
@@ -363,7 +391,7 @@ function Conversation({ config }: { config: AskConfig }) {
       </fieldset>
     </form>}
     <p role="status" className="text-xs font-medium text-accent empty:hidden">{busy}</p>
-    {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+    {unlocked && error && <p role="alert" className="text-xs text-danger">{error}</p>}
     {stale && <button type="button" className={button} onClick={() => window.location.reload()}>Atualizar dados da jornada</button>}
     <p className="text-xs leading-relaxed text-text-muted">Plantel permanente da J{config.fromEvent} · Preços de venda estimados. As trocas privadas podem ainda não aparecer. A IA recebe a pergunta e os dados da equipa. Não executa transferências. O servidor mantém o contexto até 45 minutos. Recarregar limpa a conversa do ecrã.</p>
   </section>;

@@ -1,4 +1,5 @@
 import {askPlans} from "./askPlans";
+import {benchImpact} from "./benchImpact";
 import {directory,type AskSnapshot} from "./askSnapshot";
 import {profile} from "./football";
 import {formation,leaders,id,xp,min,rnd,total,arm,expiry} from "./strategy26";
@@ -7,7 +8,8 @@ import {lineOf} from "./decisionCheck";
 import {leagueLens} from "./leagueLens";
 import {landscape,leagueBrief,leagueOptions} from "./liveStrategy";
 import type {AskCard,AskScenario} from "./askTypes";
-import type {TransferPlan} from "./transferplan";
+import {makePlan,type TransferPlan} from "./transferplan";
+import {legal as legalSquad} from "./decisionGate";
 import type {ScoredPlayer} from "./recommend";
 
 export const intents=["transferir","comparar","onze","capitao","chips","informar","estrategia","esclarecer"] as const;
@@ -64,6 +66,24 @@ export function analyse(s:AskSnapshot,intent:Intent,allowHit:boolean){
  add(s.hold,"Manter");
  if(!s.plan.hitCost||allowHit)add(s.plan,"Plano semanal",s.chip);
  else notes.push("O plano semanal custa pontos e ficou fora das opções sem penalização.");
+ if(!s.chip&&s.plan.moves.length){
+   const prices=new Map(s.state.owned.map(p=>[p.elementId,p.sellingPriceM]));
+   for(const b of benchImpact(s.plan,s.hold,s.state,s.run?.event===s.event?s.run:undefined)){
+     if(!b.alternative||!focus.includes(b.id))continue;
+     for(const a of [b.alternative,...(b.other??[])]){
+       const keep=s.hold.squad.find(x=>id(x)===a.keepId);
+       if(!keep)continue;
+       const restore=(p:ScoredPlayer)=>id(p)===b.id?keep:p;
+       const label="Adiar "+b.player+" e manter "+a.keep;
+       const alt=makePlan(s.plan.moves.length===1?"manter":a.hit?"com-hit":"gratuitas",label,
+         s.plan.squad.map(restore),s.hold.squad,s.state,prices,0,new Set(),new Set());
+       const {xi,captain,viceCaptain,xiNextPoints,xiWindowPoints}=s.plan;
+       const next={...alt,xi,captain,viceCaptain,xiNextPoints,xiWindowPoints,bench:s.plan.bench.map(restore)};
+       if(next.bankAfterM===a.bank&&next.hitCost===a.hit&&legalSquad(next,s.hold,s.state.freeTransfers))
+         add(next,label);
+     }
+   }
+ }
  if(lens&&intent.mode==="estrategia"&&!focus.length){
    for(const p of leagueOptions(lens,{hold:s.hold,pool:s.pool,state:s.state,event:s.event,tilt:0,consensus:{}})){
      add(p,p.moves.length?(lens.mode==="chase"?"Diferencial da liga":"Cobrir os rivais"):"Outra braçadeira");
@@ -148,6 +168,7 @@ export function analyse(s:AskSnapshot,intent:Intent,allowHit:boolean){
    indice:j,...card,estrategia:plans[j].estrategia,...short(p),apto:!intent.keep.some(k=>!p.squad.some(x=>id(x)===k)),
    deltaComCapSemChip:rnd(card.delta+(p.captain?xp(p.captain):0)-(s.hold.captain?xp(s.hold.captain):0)),
    comprasNoBanco:p.bench.filter(x=>p.moves.some(m=>id(m.in)===id(x))).map(name),
+   impactoBanco:benchImpact(p,s.hold,s.state,run,Object.keys(chipLabel).find(c=>chipLabel[c]===card.chip)),
    trocasPorId:p.moves.map(m=>[id(m.out),id(m.in)]),
    minutosHipoteticos:p.moves.length<=6?p.moves.flatMap(m=>[m.in,m.out]).filter(x=>min(x)>0&&min(x)<=90).map(x=>({
      jogador:id(x),deltaJornadaComOnzeRefeito:[30,60,90].map(t=>[t,rnd(atMinutes(p,id(x),t)-atMinutes(s.hold,id(x),t))])

@@ -71,7 +71,16 @@ export async function consult(s:AskSnapshot,i:Input,previous:Turn[],call:Provide
   answer:{...base(s,i),headline:"Preciso de confirmar",text,options},
   turn:{question:i.question,answer:text,focus:mentioned,buy:[],sell:[],keep:[],moves:[],pairs:[]}
  });
- if(ambiguous.length)return clarify("Qual destes jogadores queres analisar?",ambiguous[0]);
+ if(ambiguous.length){
+   // Only resolve a surname automatically when the question explicitly
+   // refers to the one recommended signing placed on the weekly bench.
+   const onBench=ambiguous[0].filter(p=>s.plan.moves.some(m=>m.in.element.id===p.id)&&
+      s.plan.bench.some(x=>x.element.id===p.id));
+   if(ambiguous.length!==1||onBench.length!==1||i.selected.length||
+      !/\bbanco\b/i.test(i.question)||!/(?:suger|recomend|prop[oõ]|propost|plano)/i.test(i.question))
+     return clarify("Qual destes jogadores queres analisar?",ambiguous[0]);
+   if(!mentioned.includes(onBench[0].id))mentioned.push(onBench[0].id);
+ }
  const memory=previous.slice(-4);
  const recent=memory.flatMap(t=>[...t.focus,...t.buy,...t.sell,...t.keep,...t.pairs.flat()]);
  const weekly=s.plan.moves.flatMap(m=>[m.out.element.id,m.in.element.id]);
@@ -111,9 +120,11 @@ export async function consult(s:AskSnapshot,i:Input,previous:Turn[],call:Provide
     }
     return parsed;
  };
- const first=await request("analyst",guidelines+consistent,data,format,validate);
+ const benchNote=" Em impactoBanco, starts são as jornadas futuras em que o reforço entraria no onze de fantasy, não confirmações de titularidade no clube. Para uma compra no banco, compara o mesmo onze agora e a alternativa de manter o jogador indicado em keep. horizons mede o ganho acumulado de comprar face a manter esse jogador durante TODO o período, não face a comprar na próxima jornada. A menos de substituição automática, não há pontos do banco esta semana sem Bench Boost. Se puderes comprar depois ao mesmo preço, sem penalização e sem outras mudanças, o plantel futuro será igual. Não atribuas ao reforço o ganho de todo o plano.";
+ const extra=facts.opcoes.some(o=>o.impactoBanco.length)?benchNote:"";
+ const first=await request("analyst",guidelines+consistent+extra,data,format,validate);
  if(!first)throw Error("resposta inválida");
- const checked=await request("review",review+consistent,{...data,parecer:first},format,validate).catch(()=>null);
+ const checked=await request("review",review+consistent+extra,{...data,parecer:first},format,validate).catch(()=>null);
  const decision=checked??first;
  const {refs:citations,...body}=decision;
  const answer:AskAnswer={...base(s,i),...body,plans,players:cards,reviewed:!!checked,

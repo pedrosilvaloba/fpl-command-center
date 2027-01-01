@@ -1,4 +1,5 @@
 import {risk19} from "@/lib/risk19";
+import {benchImpact} from "@/lib/benchImpact";
 import type {Proof,Assessment} from "@/lib/decisionGate";
 import {firstThousand} from "@/lib/veterans";
 import {summariseElite} from "@/lib/elite";
@@ -260,7 +261,10 @@ export default async function decideWeekly(i:Input){
   ).join(" | "):undefined;
   const cap=players.find(p=>p.nome===name(captain));
   const checkedHold=selected&&review?review.hold:hold;
-  const finalOutlook=landscape(checkedHold,run,lens)(plan,(selected?review?.challenger.chip:review?.model.chip)??null);
+  const finalChip=(selected?review?.challenger.chip:review?.model.chip)??null;
+  const finalOutlook=landscape(checkedHold,run,lens)(plan,finalChip);
+  const reserves=benchImpact(plan,checkedHold,i.state,run,finalChip);
+  const projectedFree=Math.min(5,Math.max(0,i.free-plan.moves.length)+1);
   const gain=round(plan.xiNextPoints-checkedHold.xiNextPoints-plan.hitCost);
   const links=articles.filter(a=>[...candidates.flatMap(p=>p.squad),...base.squad,...hold.squad].some(p=>{
     return signals.some(s=>s.url===a.url&&"id" in s&&s.id===id(p)&&!s.status.startsWith("Referência no título"));
@@ -282,6 +286,7 @@ export default async function decideWeekly(i:Input){
    {answer&&<div><b className="text-xs text-accent">2 · Analista independente</b>
     {candidate?show(candidate.plan,review?.challenger.chip):<p>Não foi possível validar o plantel ou a formação. {chosen?.plan.moves.map(m=>name(m.out)+" → "+name(m.in)).join(" · ")}</p>}
     <p className="mt-1">{answer.reason}</p>
+    {!!reserves.length&&<p className="mt-1 text-xs text-text-muted">O analista partiu de um onze provisório. Os ganhos com os titulares escolhidos aparecem no plano final.</p>}
     <p className="mt-2 text-xs"><b>Próximas jornadas · </b>{answer.roadmap}</p>
     {lens&&<p className="mt-1 text-xs"><b>Liga privada · </b>{answer.league}</p>}
     <details className="text-xs"><summary className="cursor-pointer">Capitão, riscos e notícias a acompanhar</summary>
@@ -310,6 +315,25 @@ export default async function decideWeekly(i:Input){
       {proof.some(p=>involved.has(p.id))&&<p>Ajustes de projeção usados na comparação · {proof.filter(p=>involved.has(p.id)).map(p=>p.source+" ("+(p.delta>0?"+":"")+p.delta+" pts)").join(" / ")}</p>}
     </div>}
     <p className="font-semibold">{gate?.model.chip==="freehit"?"Base antes do Free Hit":"Plano validado"} · {plan.key==="wildcard"?"Wildcard · ":""}{plan.moves.map(m=>m.out.element.web_name+" → "+m.in.element.web_name).join(" · ")||"Manter o plantel"} · C {name(captain)}</p>
+    {reserves.map(b=>{
+      const options=b.alternative?[b.alternative,...(b.other??[])]:[];
+      return <div key={b.id} data-bench-impact={b.id} className="space-y-2 rounded-lg border border-border bg-surface p-3 text-xs leading-relaxed">
+        <p className="text-sm font-bold">Porquê comprar {b.player} para o banco?</p>
+        <p>Na J{i.event} só soma pontos se entrar por substituição automática.
+          {" "}{b.projected?b.starts.length?
+            "Nas próximas jornadas, a projeção coloca "+b.player+" no teu onze em "+b.starts.map(g=>"J"+g).join(", ")+"."
+            :"A projeção mantém este reforço no banco até à J"+(i.event+run.steps)+"."
+            :"Ainda não há projeções suficientes para saber quando entraria no onze."}</p>
+        {!options.length&&<p>Não encontrei uma alternativa válida com menos uma troca e o mesmo onze.</p>}
+        {options.map(alt=><div key={alt.keepId} className="space-y-1">
+          <p><b>Se mantiveres {alt.keep}</b> · mesmo onze e capitão · saldo estimado £{alt.bank.toFixed(1).replace(".",",")} M
+            {i.event<38&&" · "+alt.freeNext+" livres na J"+(i.event+1)+" em vez de "+projectedFree}
+            {alt.hit<plan.hitCost&&" · poupas "+(plan.hitCost-alt.hit)+" pontos em penalizações"}</p>
+          <p className="tabular-nums">Comprar {b.player} face a manter {alt.keep} durante todo o período · {alt.horizons.map(h=>h.jornadas+" J "+(h.ganho>0?"+":"")+h.ganho.toLocaleString("pt-PT",{maximumFractionDigits:2})+" pts").join(" · ")}</p>
+        </div>)}
+        {!!options.length&&i.event<38&&<p className="text-text-muted">Se comprares {b.player} na J{i.event+1} a tempo e sem penalização, com as mesmas outras escolhas, ficas com o mesmo plantel daí em diante. Até lá, os preços e a disponibilidade podem mudar.</p>}
+      </div>;
+    })}
     {selected&&chosenPath&&<p>J{i.event+1} · {chosenPath.next} · saldo previsto £{chosenPath.cash} M a preços de hoje.</p>}
     {selected&&plan.moves.length>0&&auditResult.fragil&&<p>Margem frágil · se os reforços renderem menos 20% e quem sai recuperar minutos, o ganho em cinco jornadas pode cair para {auditResult.conjunto} pts.</p>}
     {disputes.length>0&&<p>Antes de trocar, confirma os minutos de {disputes.flatMap(m=>[m.in,m.out]).filter(p=>view.get(id(p))?.conflict).map(name).join(", ")}. As fontes discordam.</p>}

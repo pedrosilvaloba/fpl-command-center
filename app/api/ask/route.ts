@@ -22,6 +22,7 @@ function access(value:string){
 const fail=(error:string,status=400)=>reply({error},status);
 const stale=()=>fail("A informação do plantel expirou. Atualiza a página antes de perguntar.",409);
 const missing=()=>fail("A conversa está temporariamente indisponível. O plano semanal continua disponível.",503);
+const probeCookie=askCookie+"-probe";
 
 // A link preview must never consume an invitation. No app scripts, analytics
 // or external requests run here. The fragment is cleared before any POST.
@@ -33,25 +34,55 @@ export function GET(){
 <style nonce="${n}">body{font:1rem/1.5 system-ui;color:#162338;background:#f4f7f8;margin:0}
 main{max-width:28rem;margin:10vh auto;padding:1.5rem}h1{font-size:1.6rem;line-height:1.2}
 button{font:inherit;font-weight:bold;padding:.8rem 1rem;border:none;border-radius:.75rem;color:white;background:#09634b;cursor:pointer}
-button:disabled{opacity:.6}a{color:#09634b}</style></head>
+button:disabled{opacity:.6}a{color:#09634b}
+#copy{background:#ddece8;color:#104736}input{width:100%;font-size:1rem}h2{font-size:1.05rem;margin-bottom:0}
+section{padding:1.15rem;border-radius:1rem;background:white;margin-top:1rem}section p{margin:.5rem 0 1rem}</style></head>
 <body><main><b>FPL Command Center</b><h1>Pergunta à IA</h1>
 <p id="status" role="status">Abre a tua ligação privada neste navegador com JavaScript ativo.</p>
-<button hidden>Ativar neste dispositivo</button>
+<div id="actions" hidden>
+  <section><h2>Já tens a app aberta?</h2>
+    <p>Copia a ligação. Volta à janela onde escreveste a pergunta e cola-a em «Ativar conversa». A ligação só pode ser usada uma vez.</p>
+    <button id="copy">Copiar ligação para a app</button>
+    <input id="manual" hidden readonly aria-label="Ligação de uso único">
+  </section>
+  <section><h2>Queres conversar aqui?</h2>
+    <p>A sessão fica apenas neste navegador, até 180 dias ou até a bloqueares. Se abrires a app pelo ícone do iPhone, escolhe a opção de copiar acima.</p>
+    <button id="activate">Ativar e abrir aqui</button>
+  </section>
+</div>
 <p><a href="/?view=simular#perguntar">Voltar à conversa</a></p></main>
 <script nonce="${n}">
 (() => {
   const fragment = location.hash;
   history.replaceState(null, "", "/api/ask");
   const message = document.getElementById("status");
-  const button = document.querySelector("button");
+  const button = document.getElementById("activate");
+  const copy = document.getElementById("copy");
   if (!/^#ativar=[a-f0-9]{64}$/.test(fragment)) {
     message.textContent = "Abre a ligação privada completa ou cria outra num dispositivo com acesso.";
     return;
   }
-  message.textContent = "Ativa a conversa apenas no teu dispositivo. O acesso fica guardado neste navegador até 180 dias ou até bloqueares a sessão.";
-  button.hidden = false;
-  button.onclick = async () => {
+  message.textContent = "Escolhe onde queres usar a conversa. Não partilhes esta ligação.";
+  document.getElementById("actions").hidden = false;
+  copy.onclick = async () => {
+    const url = location.origin + "/api/ask" + fragment;
+    try {
+      await navigator.clipboard.writeText(url);
+      copy.textContent = "Copiada. Cola na janela da app.";
+    } catch {
+      const manual = document.getElementById("manual");
+      manual.hidden = false;
+      manual.value = url;
+      manual.focus();
+      manual.select();
+      manual.setSelectionRange(0, url.length);
+      copy.textContent = "Copia o texto selecionado";
+    }
+    message.textContent = "Volta à app para concluir a ativação. Não precisas de ativar aqui.";
     button.disabled = true;
+  };
+  button.onclick = async () => {
+    button.disabled = copy.disabled = true;
     message.textContent = "A ativar…";
     try {
       const request = async body => {
@@ -61,12 +92,13 @@ button:disabled{opacity:.6}a{color:#09634b}</style></head>
         if (!res.ok) throw new Error(data.error);
         return data;
       };
-      await request({invite:fragment.slice(8)});
+      await request({probe:true});
+      await request({invite:fragment.slice(8),probe:true});
       if (!(await request({session:true})).active) throw new Error("Permite cookies neste navegador e cria outra ligação.");
       location.replace("/?view=simular#perguntar");
     } catch (e) {
       message.textContent = e instanceof Error && !(e instanceof TypeError) && e.message || "Não consegui ativar. Tenta novamente.";
-      button.disabled = false;
+      button.disabled = copy.disabled = false;
     }
   };
 })();
@@ -108,14 +140,23 @@ export async function POST(req:NextRequest){
     return access("");
   }
   if(body.session===true)return reply({active:await authenticated(token)});
+  // Verify cookie storage before consuming a one-use link. This cookie never
+  // authenticates the visitor. Older clients still use the original endpoint.
+  if(body.probe===true&&typeof body.invite!=="string"&&typeof body.code!=="string"){
+    const res=reply({ok:true});
+    res.cookies.set(probeCookie,nonce(),{httpOnly:true,secure:true,sameSite:"strict",path:"/",maxAge:120});
+    return res;
+  }
   if(typeof body.invite==="string"||typeof body.code==="string"){
+    if(body.probe===true&&!/^[a-f0-9]{48}$/.test(req.cookies.get(probeCookie)?.value??""))
+      return fail("Este navegador não guardou a sessão de teste. Permite cookies ou usa outro navegador. A ligação não foi utilizada.",403);
     const ip=(req.headers.get("x-vercel-forwarded-for")??req.headers.get("x-forwarded-for")??"unknown").split(",")[0].trim();
     if(!await limit("unlock:"+hash(ip),8,600))return fail("Muitas tentativas. Tenta novamente dentro de dez minutos.",429);
     if(typeof body.invite==="string"){
       if(await authenticated(token))return reply({ok:true});
       const next=nonce();
       if(!await redeemInvite(db,body.invite,deviceSession(next),lifetime))
-        return fail("Ligação inválida, utilizada ou expirada. Cria outra num dispositivo com acesso.",403);
+        return fail("Ligação inválida, já usada ou expirada. Na janela onde a conversa está ativa, escolhe «Ligar outro dispositivo» e copia a nova ligação para aqui.",403);
       return access(next);
     }
     if(!validCode(body.code))return fail("O código não está correto. Confirma os 16 caracteres.",403);

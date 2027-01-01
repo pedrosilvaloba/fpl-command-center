@@ -63,7 +63,9 @@ export async function publishAsk(s:AskSnapshot,unlocked:boolean):Promise<AskConf
  }
  if(s.event===19&&s.deadline.startsWith("2027-01-01"))await db.set("fpl:ask:v1:check19:latest",snapshot,{ex:900}).catch(()=>null);
  const move=s.plan.moves[0];
- const prompt=move&&s.chip!=="freehit"&&s.chip!=="wildcard"?{
+ const reserve=!s.chip&&s.plan.bench.find(p=>s.plan.moves.some(m=>id(m.in)===id(p)));
+ const prompt=reserve?{id:id(reserve),text:"Porque comprar "+reserve.element.web_name+" se fica no banco? E se esperar?"}:
+   move&&s.chip!=="freehit"&&s.chip!=="wildcard"?{
    id:id(move.out),text:"E se eu mantiver "+move.out.element.web_name+"?"}:undefined;
  return {snapshot,prompt,event:s.event,deadline:s.deadline,free:s.state.freeTransfers,bank:s.state.bankM,
    players:directory(s),unlocked,fromEvent:s.state.fromEvent!};
