@@ -5,6 +5,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 const prefix = "fpl:ask:v1:invite:";
 const validFor = 7 * 86400;
 export const pairSeconds = 600;
+export const transferSeconds = 86400;
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 type Store = {
   get(key: string): Promise<unknown>;
@@ -19,10 +20,10 @@ if redis.call("GET", KEYS[1]) ~= ARGV[1] then return 0 end
 if redis.call("SET", KEYS[2], KEYS[1], "EX", ARGV[2], "NX") then return 1 end
 return 0`;
 
-export async function issueInvite(db: Store, sender: Session) {
+export async function issueInvite(db: Store, sender: Session, transfer=false) {
   const secret = randomBytes(32).toString("hex");
   const key = prefix + "pair:" + digest(secret);
-  return Number(await db.eval(issue, [sender.key, key], [sender.stamp, pairSeconds])) === 1 ? secret : null;
+  return Number(await db.eval(issue, [sender.key, key], [sender.stamp, transfer?transferSeconds:pairSeconds])) === 1 ? secret : null;
 }
 
 // Check the invitation and register the device together. Two simultaneous
@@ -45,9 +46,11 @@ export async function redeemInvite(
 ) {
   if (!/^[a-f0-9]{64}$/.test(secret)) return false;
   const hash = digest(secret);
-  const setup = /^([a-f0-9]{64})\.(\d{10})$/.exec(seed);
+  const setup = [seed,process.env.FPL_CHAT_LAUNCH?.trim()??""]
+    .map(s=>/^([a-f0-9]{64})\.(\d{10})$/.exec(s))
+    .find(v=>v&&timingSafeEqual(Buffer.from(hash,"hex"),Buffer.from(v[1],"hex")));
   let keys: string[];
-  if (setup && timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(setup[1], "hex"))) {
+  if (setup) {
     const age = now - Number(setup[2]);
     if (age < 0 || age >= validFor) return false;
     keys = [prefix + "used:" + hash, device.key];

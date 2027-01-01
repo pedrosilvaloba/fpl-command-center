@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
-import { issueInvite, pairSeconds, redeemInvite } from "../lib/askInvite";
+import { issueInvite, pairSeconds, redeemInvite, transferSeconds } from "../lib/askInvite";
+import {carry,lastKey,receive,resume,saveLast,scopeFor} from "../lib/askResume";
+import type {AskSnapshot} from "../lib/askSnapshot";
+import type {getRedis} from "../lib/kv";
 
 const now = 1800000000;
 const lifetime = 180 * 86400;
@@ -9,6 +12,8 @@ const secret = () => randomBytes(32).toString("hex");
 const stamp = secret();
 const device = () => ({ key: "fpl:ask:v1:device:" + secret(), stamp });
 const setup = (value: string) => createHash("sha256").update(value).digest("hex") + "." + now;
+
+type StoreType=NonNullable<ReturnType<typeof getRedis>>;
 
 // Model Redis' atomic EVAL boundary and EX lifetime without network access.
 class Store {
@@ -82,4 +87,55 @@ test("o emparelhamento exige uma sessão válida, expira em dez minutos e não s
   assert.equal(await redeemInvite(db, pending, { ...device(), stamp: secret() }, lifetime, "", db.clock), false);
   db.data.delete(owner.key);
   assert.equal(await redeemInvite(db, pending, device(), lifetime, "", db.clock), false);
+});
+
+test("uma ligação para continuar é independente da ligação inicial e só funciona uma vez",async()=>{
+  const db=new Store(),value=secret(),owner=device(),alternate=secret();
+  const original=process.env.FPL_CHAT_LAUNCH;
+  process.env.FPL_CHAT_LAUNCH=setup(alternate);
+  try{
+    assert.ok(await redeemInvite(db,alternate,owner,lifetime,setup(value),now));
+    assert.ok(await redeemInvite(db,value,device(),lifetime,setup(value),now));
+    const invite=await issueInvite(db,owner,true);
+    assert.ok(invite);
+    db.clock+=pairSeconds+5;
+    assert.ok(await redeemInvite(db,invite,device(),lifetime,"",db.clock));
+    assert.equal(await redeemInvite(db,invite,device(),lifetime,"",db.clock),false);
+    const expired=await issueInvite(db,owner,true);
+    assert.ok(expired);
+    db.clock+=transferSeconds;
+    assert.equal(await redeemInvite(db,expired,device(),lifetime,"",db.clock),false);
+  }finally{
+    if(original===undefined)delete process.env.FPL_CHAT_LAUNCH;
+    else process.env.FPL_CHAT_LAUNCH=original;
+  }
+});
+
+test("só uma transferência explícita leva a última resposta, com nova conversa e na mesma jornada",async()=>{
+  const cache=new Map<string,unknown>();
+  const db={get:async(k:string)=>cache.get(k),set:async(k:string,v:unknown)=>cache.set(k,v),
+    getdel:async(k:string)=>{const v=cache.get(k);cache.delete(k);return v;}} as unknown as StoreType;
+  const from=secret(),to=secret(),other=secret(),link=secret(),thread=secret().slice(0,48);
+  const event={event:19,team:"test",deadline:new Date(Date.now()+3600000).toISOString()};
+  const item={...event,until:Date.now()+600000,request:{question:"E o banco?",allowHit:false,selected:[]},
+    answer:{thread,headline:"Teste",text:"Banco",counter:"",watch:"",follow:"",pick:0,
+      plans:[],players:[],sources:[],options:[],reviewed:true,at:Date.now()},
+    memory:[{question:"E o banco?",answer:"Banco",focus:[],buy:[],sell:[],keep:[],moves:[],pairs:[]}]};
+  await saveLast(db,from,item);
+  assert.ok(cache.has(lastKey(from)));
+  assert.equal(await carry(db,from,link,"wrong"),false);
+  assert.equal(await carry(db,other,link,thread),false);
+  assert.equal(await carry(db,from,link,thread),true);
+  await receive(db,secret(),other);
+  assert.equal(cache.has(lastKey(other)),false);
+  await receive(db,link,to);
+  await receive(db,link,other);
+  assert.equal(cache.has(lastKey(other)),false);
+  assert.equal(await resume(db,to,{...event,event:20} as AskSnapshot,"new"),null);
+  const turn=await resume(db,to,event as AskSnapshot,"new");
+  assert.equal(turn?.answer.headline,"Teste");
+  assert.notEqual(turn?.answer.thread,thread);
+  assert.deepEqual(cache.get(scopeFor(to,"new")+"memory:"+turn?.answer.thread),item.memory);
+  cache.set(lastKey(to),{...item,until:Date.now()-1});
+  assert.equal(await resume(db,to,event as AskSnapshot,"old"),null);
 });

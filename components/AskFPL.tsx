@@ -18,7 +18,9 @@ const date = (value: string | number) => lisbon.format(new Date(value));
 const codeChars = (s: string) => s.replace(/[\s-]/g, "");
 const activationPath = "/api/ask#ativar=";
 type Pair = { url: string; until: number };
-type Action = Question | "logout" | "activate" | "pair" | "check";
+type Action = Question | "logout" | "activate" | "pair" | "continue" | "connect";
+type Pending = {phrase:string;until:number};
+type Device = {id:string;phrase:string};
 async function post(body: object) {
   const response = await fetch("/api/ask", {
     method: "POST", cache: "no-store", credentials: "same-origin", redirect: "error",
@@ -135,22 +137,43 @@ function Conversation({ config }: { config: AskConfig }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [notice, setNotice] = useState("");
+  const draftKey = "fpl-draft-" + config.event;
+  const restored = useRef(false);
   const lock = useRef(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   const answerBox = useRef<HTMLDivElement>(null);
   const searchBox = useRef<HTMLInputElement>(null);
-  const accessBox = useRef<HTMLDivElement>(null);
-  const activation = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
   const last = turns.at(-1);
   const matches = useMemo(() => search ? suggestPlayers(search, config.players).filter(p =>
     !selected.some(s => s.id === p.id)) : [], [search, config.players, selected]);
   function focusEditor() { requestAnimationFrame(() => editor.current?.focus()); }
-  function showActivation() {
-    activation.current?.focus({ preventScroll: true });
-    accessBox.current?.scrollIntoView({ block: "center" });
+  function forgetDraft() {
+    try { sessionStorage.removeItem(draftKey); } catch {}
   }
+  useEffect(() => {
+    try {
+      const item = JSON.parse(sessionStorage.getItem(draftKey) || "null");
+      if (item && Date.now() < item.until && typeof item.question === "string" && Array.isArray(item.ids)) {
+        const timer = window.setTimeout(()=>{
+          setDraft(item.question.slice(0,600)); setAllowHit(item.hit === true);
+          setSelected(config.players.filter(p=>item.ids.includes(p.id)).slice(0,4));
+        },0);
+        return ()=>window.clearTimeout(timer);
+      }
+    } catch {}
+  }, [config.players,draftKey]);
+  useEffect(() => {
+    if (!draft.trim() || /#ativar=|[a-f0-9]{48}|sk-[a-zA-Z0-9_-]{18}/i.test(draft) || /^[a-z0-9]{16}$/i.test(codeChars(draft))) return;
+    try {
+      sessionStorage.setItem(draftKey, JSON.stringify({question:draft,ids:selected.map(p=>p.id),hit:allowHit,until:Date.now()+2700000}));
+    } catch {}
+  }, [draftKey,draft,selected,allowHit]);
   function reset() {
+    forgetDraft(); setNotice(""); setDevices([]); setPending(null);
     setTurns([]); setClarify(null); setDraft(""); setSelected([]); setAllowHit(false);
     setSearch(null); setPair(null); setCode(""); setError("");
   }
@@ -158,7 +181,7 @@ function Conversation({ config }: { config: AskConfig }) {
     // Keep the draft and player selection, but never reuse a previous
     // device's conversation thread after activation.
     setUnlocked(false); setPair(null); setTurns([]); setClarify(null);
-    requestAnimationFrame(showActivation);
+    restored.current = false; setDevices([]);
   }
   useEffect(() => {
     if (!pair) return;
@@ -166,19 +189,30 @@ function Conversation({ config }: { config: AskConfig }) {
     return () => window.clearTimeout(timer);
   }, [pair]);
   useEffect(() => {
-    // A strict cookie can be absent on a link from another site. Refresh
-    // when returning from activation in another tab, outside the menu load.
     let ignore = false;
     async function check() {
       if (lock.current || document.visibilityState === "hidden") return;
       const current = ++generation.current;
-      const session = await post({ session: true }).catch(() => null);
+      const session = await post({session:true}).catch(()=>null);
       if (ignore || current !== generation.current || !session) return;
       setUnlocked(session.active === true);
-      if (!session.active) { setPair(null); setTurns([]); setClarify(null); }
-      else { setCode(""); setError(""); }
+      if (!session.active) {
+        setPair(null); setTurns([]); setClarify(null); setDevices([]); restored.current = false;
+        return;
+      }
+      setPending(null); setCode("");
+      const [list,saved] = await Promise.all([
+        post({devices:true}).catch(()=>null),
+        restored.current ? null : post({resume:true,snapshot:config.snapshot}).catch(()=>null)
+      ]);
+      if(ignore || current !== generation.current)return;
+      if(Array.isArray(list?.devices))setDevices(list.devices);
+      if(saved) {
+        restored.current = true;
+        if(saved.last?.answer?.thread)setTurns(old=>old.length?old:[saved.last]);
+      }
     }
-    if (!config.unlocked) void check();
+    void check();
     window.addEventListener("focus", check);
     window.addEventListener("pageshow", check);
     document.addEventListener("visibilitychange", check);
@@ -188,7 +222,39 @@ function Conversation({ config }: { config: AskConfig }) {
       window.removeEventListener("pageshow", check);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [config.unlocked]);
+  }, [config.snapshot,unlocked]);
+  useEffect(()=>{
+    if(!pending||unlocked)return;
+    let ignore=false,checking=false;
+    const poll=async()=>{
+      if(ignore||checking||lock.current||document.visibilityState==="hidden")return;
+      if(Date.now()>=pending.until){setPending(null);setError("O pedido expirou. Podes pedir novamente.");return;}
+      checking=true;
+      const result=await post({claim:true}).catch(()=>null);
+      checking=false;
+      if(!ignore&&(result?.ok||result?.active)){
+        setUnlocked(true);setPending(null);setError("");setNotice("Dispositivo ligado. Já podes perguntar.");
+      }
+    };
+    const timer=window.setInterval(poll,3000);
+    document.addEventListener("visibilitychange",poll);
+    return ()=>{ignore=true;window.clearInterval(timer);document.removeEventListener("visibilitychange",poll);};
+  },[pending,unlocked]);
+  async function connect(){
+    const result=await post({connect:true});
+    if(result.active){setUnlocked(true);return;}
+    setPending({phrase:result.phrase,until:result.until});
+  }
+  async function approveDevice(device:Device){
+    if(lock.current||!window.confirm("Autorizar apenas se o teu outro dispositivo mostra “"+device.phrase+"”. Confirmas?"))return;
+    lock.current=true;generation.current++;setBusy("A ligar o dispositivo…");setError("");
+    try{
+      await post({approve:device.id});
+      setDevices(old=>old.filter(x=>x.id!==device.id));
+      setNotice("Dispositivo autorizado. Volta à app onde escreveste a pergunta.");
+    }catch{setError("Não foi possível aprovar o pedido. Verifica se ainda está válido.");}
+    finally{lock.current=false;setBusy("");}
+  }
   async function send(request: Action, activationValue?: string) {
     if (lock.current) return;
     lock.current = true; generation.current++; setError("");
@@ -199,9 +265,12 @@ function Conversation({ config }: { config: AskConfig }) {
         if (!("ok" in result && result.ok)) throw new Error("Não foi possível bloquear. Tenta novamente.");
         setUnlocked(false); return;
       }
-      if (request === "pair") {
+      if (request === "connect") {
+        setBusy("A pedir acesso…");await connect();return;
+      }
+      if (request === "pair" || request === "continue") {
         setBusy("A criar ligação…");
-        const {invite, expiresIn} = await post({ pair: true });
+        const {invite, expiresIn} = await post({ pair: true, continueThread:request==="continue"?last?.answer.thread:undefined });
         if (!/^[a-f0-9]{64}$/.test(invite) || !Number.isInteger(expiresIn)) throw new Error("Não foi possível criar a ligação.");
         setCopied(false);
         setPair({ url: window.location.origin + activationPath + invite, until: Date.now() + expiresIn * 1000 });
@@ -221,20 +290,19 @@ function Conversation({ config }: { config: AskConfig }) {
         await post({ ...payload, probe: true });
         setCode("");
       }
-      setBusy("A verificar o acesso…");
-      if ((await post({ session: true })).active !== true) {
-        expired();
-        throw new Error(request === "activate" ? "Verifica se o navegador permite cookies." :
-          "Esta janela ainda não tem acesso. Cola aqui a ligação privada para continuar. O rascunho fica guardado nesta janela.");
+      if (request === "activate") {
+        if(!(await post({session:true})).active)throw new Error("Verifica se o navegador permite cookies.");
+        setUnlocked(true); setCode(""); focusEditor(); return;
       }
-      setUnlocked(true); setCode("");
-      if (request === "activate" || request === "check") { focusEditor(); return; }
+      // Only the server can decide whether this window has an active session.
       setBusy("A analisar a tua equipa…");
       const answer: AskAnswer = await post({ snapshot: config.snapshot, ...request });
       if (!Array.isArray(answer.options)) throw new Error("Não recebi a análise. Tenta novamente.");
+      setUnlocked(true);setPending(null);setNotice("");restored.current=true;
       if (answer.options.length) {
         setClarify({ request, answer });
       } else {
+        forgetDraft(); setPair(null);
         setTurns(history => [...history, { request, answer }]);
         setClarify(null); setSelected([]); setDraft(""); setAllowHit(false); setSearch(null);
       }
@@ -244,21 +312,17 @@ function Conversation({ config }: { config: AskConfig }) {
       });
     } catch (e) {
       if (e instanceof Error && "status" in e) {
-        if (e.status === 401) expired();
+        if (e.status === 401) {
+          expired();
+          if(typeof request!=="string"){
+            if(!pending)await connect().catch(()=>setError("Abre a ligação privada para entrar. O rascunho fica aqui."));
+            return;
+          }
+        }
         if (e.status === 409) setStale(true);
       }
       setError(e instanceof Error && !(e instanceof TypeError) ? e.message : "Não foi possível ligar à aplicação. Tenta novamente.");
     } finally { lock.current = false; setBusy(""); }
-  }
-  async function pasteAndActivate() {
-    if (lock.current) return;
-    try {
-      const value = await navigator.clipboard.readText();
-      await send("activate", value);
-    } catch {
-      showActivation();
-      setError("Toca no campo, escolhe «Colar» e depois «Ativar conversa».");
-    }
   }
   function selectPlayer(p: AskPlayer) {
     if (selected.length >= 4) return;
@@ -271,31 +335,41 @@ function Conversation({ config }: { config: AskConfig }) {
     <header className="flex flex-wrap items-center justify-between gap-x-3">
       <h3 className="font-display text-base font-bold">Pergunta à IA · J{config.event}</h3>
       <div className="flex items-center gap-3">
-        {(last || clarify) && <button type="button" className={link} disabled={!!busy} onClick={() => { reset(); focusEditor(); }}>Nova conversa</button>}
+        {(last || clarify) && <button type="button" className={link} disabled={!!busy} onClick={() => { reset(); void post({forget:true}).catch(()=>null); focusEditor(); }}>Nova conversa</button>}
         {unlocked && <button type="button" className={link} disabled={!!busy} onClick={() => send("logout")}>Bloquear</button>}
       </div>
     </header>
     <p className="text-xs text-text-muted">{freeLabel(config.free)} · {money(config.bank)} disponíveis · Fecho a {date(config.deadline)} em Lisboa</p>
-    {!unlocked && <div ref={accessBox} tabIndex={-1} className="space-y-2 rounded-lg border border-border bg-surface p-3 text-xs leading-relaxed">
-      <label htmlFor="fpl-access" className="block text-sm font-bold">Ativar conversa</label>
-      <p>Copia a ligação privada da mensagem e cola-a aqui. Se usas o ícone no iPhone, ativa a conversa na app aberta pelo ícone.</p>
-      <form className="space-y-2" onSubmit={e => { e.preventDefault(); if(code.trim()) void send("activate"); else void pasteAndActivate(); }}>
-        <input id="fpl-access" ref={activation} type="password" autoComplete="off" spellCheck={false} autoCapitalize="none"
-          placeholder="Cola a ligação privada" className={input} value={code} disabled={!!busy} maxLength={300}
-          onChange={e => {setError(""); setCode(e.target.value);}} />
-        <button type="submit" className={primary + " w-full"} disabled={!!busy}>{code.trim() ? "Ativar conversa" : "Colar e ativar"}</button>
-      </form>
-      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
-      <button type="button" className={link} disabled={!!busy} onClick={() => send("check")}>Verificar se já tenho acesso</button>
+    {notice&&<p role="status" className="text-sm font-semibold text-accent">{notice}</p>}
+    {unlocked&&devices.length>0&&<div className="rounded-lg border border-border p-3 text-xs">
+      <b>Pedidos de acesso à tua IA</b>
+      <p>Autoriza apenas o pedido que vês no teu outro dispositivo. Ignora os restantes.</p>
+      {devices.map(d=><button type="button" className={button+" my-1 block"} key={d.id} disabled={!!busy}
+        onClick={()=>approveDevice(d)}>Autorizar {d.phrase}</button>)}
+    </div>}
+    {!unlocked&&<div className="text-xs leading-relaxed">
+      {pending?<div className="space-y-1 rounded-lg border border-border p-3" role="status">
+        <p>A tua pergunta fica aqui. Abre a ligação privada e aprova este pedido na conversa.</p>
+        <strong className="block text-base">{pending.phrase}</strong>
+        <p>Volta aqui até às {date(pending.until)}. O acesso é verificado automaticamente.</p>
+      </div>:<p>Abre a ligação privada para entrar diretamente. Se usas o ícone no iPhone, podes <button type="button" className={link} disabled={!!busy} onClick={()=>send("connect")}>ligar este dispositivo</button>.</p>}
       <details>
-        <summary className="cursor-pointer py-1 font-semibold">Já ativei noutra janela</summary>
-        <p>Na janela com acesso, usa «Ligar outro dispositivo» e «Criar ligação privada». Copia a nova ligação e cola-a aqui em dez minutos. Também podes usar o código de recuperação neste campo.</p>
+        <summary className="cursor-pointer py-1 font-semibold">Recuperar acesso</summary>
+        <form className="space-y-2" onSubmit={e=>{e.preventDefault();if(code.trim())void send("activate");}}>
+          <input type="password" autoComplete="off" spellCheck={false} autoCapitalize="none" aria-label="Ligação privada ou código de recuperação"
+            placeholder="Ligação privada ou código de recuperação" className={input} value={code} disabled={!!busy} maxLength={300} onChange={e=>setCode(e.target.value)}/>
+          <button type="submit" className={button} disabled={!!busy||!code.trim()}>Entrar</button>
+        </form>
       </details>
     </div>}
     {unlocked && <details className="text-xs leading-relaxed">
       <summary className="cursor-pointer py-1 font-semibold text-accent">Ligar outro dispositivo</summary>
-      <p className="my-1">Cria uma ligação privada para o teu outro dispositivo. Só pode ser usada uma vez, durante dez minutos. Quem a abrir pode usar a tua IA.</p>
-      {!pair ? <button type="button" disabled={!!busy} className={button} onClick={() => send("pair")}>Criar ligação privada</button> :
+      <p className="my-1">No outro dispositivo, escolhe «ligar este dispositivo». Volta aqui para confirmar o pedido. Também podes criar uma ligação privada de uso único. Quem a abrir pode usar a tua IA.</p>
+      <button type="button" className={link} onClick={()=>void post({devices:true}).then(r=>{setDevices(r.devices);setNotice(r.devices.length?"":"Sem pedidos pendentes.");}).catch(()=>setError("Não foi possível verificar os pedidos."))}>Ver pedidos de acesso</button>
+      {!pair ? <div className="space-y-2"><button type="button" disabled={!!busy} className={button} onClick={() => send("pair")}>Criar ligação privada</button>
+        {last?.answer.plans.length?<button type="button" className={button} disabled={!!busy} onClick={()=>send("continue")}>Continuar esta conversa noutro dispositivo</button>:null}
+        <p>A ligação normal dura 10 minutos. Se escolheres continuar, a ligação dura 24 horas e inclui a última resposta até expirar o contexto da conversa.</p>
+      </div> :
         <div className="space-y-2">
           <input className={input} aria-label="Ligação privada de utilização única" readOnly value={pair.url} onFocus={e => e.currentTarget.select()} />
           <button type="button" disabled={!!busy} className={button} onClick={async () => {
@@ -326,7 +400,6 @@ function Conversation({ config }: { config: AskConfig }) {
     </div>
     {!clarify && !stale && <form className="space-y-2" onSubmit={e => {
       e.preventDefault();
-      if (!unlocked) { showActivation(); return; }
       if (draft.trim()) send({ question: draft.trim(), selected: selected.map(p => p.id), allowHit, thread: last?.answer.thread });
     }}>
       <fieldset className="min-w-0 space-y-2" disabled={!!busy}>
@@ -346,7 +419,7 @@ function Conversation({ config }: { config: AskConfig }) {
         </div>}
         <textarea ref={editor} className={input + " block resize-y"} rows={2} maxLength={600} value={draft}
           aria-label="Pergunta sobre a equipa" placeholder={last ? "Queres comparar com outra opção?" : "Quero meter …, o que achas?"}
-          onChange={e => setDraft(e.target.value)} onKeyDown={e => {
+          onChange={e => { if (!e.target.value.trim()) forgetDraft(); setDraft(e.target.value); }} onKeyDown={e => {
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
               e.preventDefault(); e.currentTarget.form?.requestSubmit();
             }
@@ -361,7 +434,7 @@ function Conversation({ config }: { config: AskConfig }) {
             <input type="checkbox" className="size-4 accent-accent" checked={allowHit} onChange={e => setAllowHit(e.target.checked)} />
             Simular também −4 pts
           </label>
-          <button type="submit" className={(unlocked ? primary : button) + " ml-auto"} disabled={!draft.trim() || !!busy}>{unlocked?"Perguntar":"Ativar para perguntar"}</button>
+          <button type="submit" className={primary + " ml-auto"} disabled={!draft.trim() || !!busy}>Perguntar</button>
         </div>
         {search !== null && <div className="space-y-1">
           <input type="search" ref={searchBox} className={input} placeholder="Nome do jogador ou nome e clube"
@@ -391,8 +464,8 @@ function Conversation({ config }: { config: AskConfig }) {
       </fieldset>
     </form>}
     <p role="status" className="text-xs font-medium text-accent empty:hidden">{busy}</p>
-    {unlocked && error && <p role="alert" className="text-xs text-danger">{error}</p>}
+    {error && <p role="alert" className="text-xs text-danger">{error}</p>}
     {stale && <button type="button" className={button} onClick={() => window.location.reload()}>Atualizar dados da jornada</button>}
-    <p className="text-xs leading-relaxed text-text-muted">Plantel permanente da J{config.fromEvent} · Preços de venda estimados. As trocas privadas podem ainda não aparecer. A IA recebe a pergunta e os dados da equipa. Não executa transferências. O servidor mantém o contexto até 45 minutos. Recarregar limpa a conversa do ecrã.</p>
+    <p className="text-xs leading-relaxed text-text-muted">Plantel permanente da J{config.fromEvent} · Preços de venda estimados. As trocas privadas podem ainda não aparecer. A IA recebe a pergunta e os dados da equipa. Não executa transferências. A última resposta e o contexto ficam disponíveis neste dispositivo até 45 minutos ou até ao fecho. «Nova conversa» limpa o ecrã.</p>
   </section>;
 }
