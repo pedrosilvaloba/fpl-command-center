@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { issueInvite, pairSeconds, redeemInvite, transferSeconds } from "../lib/askInvite";
-import {carry,lastKey,receive,resume,saveLast,scopeFor} from "../lib/askResume";
+import {carry,lastKey,receive,receiveActive,resume,saveLast,scopeFor} from "../lib/askResume";
 import type {AskSnapshot} from "../lib/askSnapshot";
 import type {getRedis} from "../lib/kv";
 import {approve,claim,connectDevice,cookieSeconds,pendingSeconds,pickupSeconds,waiting} from "../lib/askDevice";
@@ -180,4 +180,32 @@ test("um pedido sobrevive à recarga e a aprovação mantém uma janela própria
   assert.equal(await claim(db,nonce()),undefined);
   assert.ok(await claim(db,request.secret));
   assert.equal(await claim(db,request.secret),undefined);
+});
+
+test("a continuação numa janela já ligada preserva a sessão e não consome convites normais",async()=>{
+ const sender=nonce(),dest=nonce(),invite=secret(),owner=deviceSession(sender),receiver=deviceSession(dest);
+ const values=new Map<string,unknown>([[owner.key,owner.stamp],[receiver.key,receiver.stamp]]);
+ const link="fpl:ask:v1:invite:pair:"+hash(invite),payload="fpl:ask:v1:continue:"+hash(invite);
+ values.set(link,owner.key);
+ const db={get:async(key:string)=>values.get(key),eval:async(lua:string,keys:string[],args:string[])=>{
+   assert.deepEqual(keys,[link,owner.key,receiver.key,payload,lastKey(dest)]);
+   assert.match(lua,/PTTL/);assert.match(lua,/DEL/);
+   if(values.get(keys[0])!==keys[1]||values.get(keys[1])!==args[0]||values.get(keys[2])!==args[0]||!values.has(payload))return 0;
+   values.set(keys[4],JSON.parse(args[1]));values.delete(link);values.delete(payload);return 1;
+ }} as unknown as StoreType;
+ assert.equal(await receiveActive(db,invite,dest),false);
+ assert.equal(values.get(link),owner.key);
+ const thread=nonce(),item={answer:{thread,headline:"Teste"},until:Date.now()+60000,deadline:new Date(Date.now()+3600000).toISOString()};
+ values.set(payload,item);
+ assert.equal(await receiveActive(db,invite,sender),false);
+ values.delete(owner.key);
+ assert.equal(await receiveActive(db,invite,dest),false);
+ values.set(owner.key,owner.stamp);
+ const attempts=await Promise.all([receiveActive(db,invite,dest),receiveActive(db,invite,dest)]);
+ assert.equal(attempts.filter(Boolean).length,1);
+ const result=values.get(lastKey(dest)) as typeof item;
+ assert.notEqual(result.answer.thread,thread);
+ assert.equal(result.answer.headline,"Teste");
+ assert.equal(values.get(receiver.key),receiver.stamp);
+ assert.equal(values.has(link)||values.has(payload),false);
 });

@@ -5,7 +5,7 @@ import {unlockReview} from "@/lib/liveReview";
 import {askCookie,authenticated,configured,deviceSession,enroll,hash,lifetime,limit,nonce,stateKey,validCode} from "@/lib/askSession";
 import {issueInvite,pairSeconds,transferSeconds,redeemInvite} from "@/lib/askInvite";
 import {approve,claim,connectDevice,pendingCookie,cookieSeconds,requests,waiting} from "@/lib/askDevice";
-import {carry,lastKey,receive,resume,saveLast,scopeFor} from "@/lib/askResume";
+import {carry,lastKey,receive,receiveActive,resume,saveLast,scopeFor} from "@/lib/askResume";
 import {readSource,readySource} from "@/lib/askSnapshot";
 import {consult} from "@/lib/askCoach";
 import type {Turn} from "@/lib/askContext";
@@ -62,7 +62,11 @@ a{color:#09634b}</style></head>
     button.hidden=true;
     message.textContent="A abrir a tua conversa…";
     try {
-      if (!(await request({session:true})).active) {
+      if ((await request({session:true})).active) {
+        if (/^#ativar=[a-f0-9]{64}$/.test(fragment)) {
+          await request({invite:fragment.slice(8),continueHere:true});
+        }
+      } else {
         if (!/^#ativar=[a-f0-9]{64}$/.test(fragment)) throw new Error("Abre a tua ligação privada neste dispositivo para entrar.");
         await request({probe:true});
         await request({invite:fragment.slice(8),probe:true});
@@ -151,7 +155,10 @@ export async function POST(req:NextRequest){
       return fail("Este navegador não guardou a sessão de teste. Permite cookies ou usa outro navegador. A ligação não foi utilizada.",403);
     if(!await limit("unlock:"+hash(ip),8,600))return fail("Muitas tentativas. Tenta novamente dentro de dez minutos.",429);
     if(typeof body.invite==="string"){
-      if(await authenticated(token))return reply({ok:true});
+      if(token&&await authenticated(token)){
+        if(body.continueHere===true)await receiveActive(db,body.invite,token);
+        return reply({ok:true});
+      }
       const next=nonce();
       if(!await redeemInvite(db,body.invite,deviceSession(next),lifetime))
         return fail("Ligação inválida, já usada ou expirada. Na janela onde a conversa está ativa, escolhe «Ligar outro dispositivo» e copia a nova ligação para aqui.",403);
