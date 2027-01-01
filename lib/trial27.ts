@@ -19,6 +19,7 @@ import {profile} from "./football";
 import {evidence} from "./roleEvidence";
 
 export const tag="fpl:strategy:27:trial1:";
+export const cap=36;
 const compareKey=(g:number)=>"fpl:duel:26:v1:"+g;
 const at=(g:number)=>tag+g;
 const year=31536000;
@@ -58,11 +59,12 @@ export async function duelPreflight(){
   missingCohort:rounds.filter(g=>g>1&&!groups[g-1])};
 }
 
-// Persist the exact body, response and hash separately for each phase. A
-// transport timeout remains charged. Reopening a round cannot resubmit it.
+// Each dispatch counts, including incomplete responses. Retain the first
+// reservation and input forever separately from any replacement. A timeout,
+// valid answer or unknown in-flight request is not a retry permit.
 async function phase<T>(g:number,name:"analyst"|"judge",prompt:string,data:object,schemas:object){
  const db=getRedis()!,key=at(g)+":"+name;
- const body=JSON.stringify({model:"gpt-6-luna",store:false,reasoning_effort:"medium",max_completion_tokens:name==="analyst"?8100:5000,
+ const body=JSON.stringify({model:"gpt-6-luna",store:false,reasoning_effort:"medium",max_completion_tokens:name==="analyst"?15500:11500,
    messages:[{role:"system",content:prompt},{role:"user",content:JSON.stringify(data)}],
    response_format:{type:"json_schema",json_schema:{name:"duel_"+name,strict:true,schema:{
      type:"object",additionalProperties:false,required:formats,properties:schemas}}}});
@@ -72,20 +74,40 @@ async function phase<T>(g:number,name:"analyst"|"judge",prompt:string,data:objec
    if(old.hash!==hash)throw Error("entradas diferentes "+name+" J"+g);
    return old;
  }
- const reserved=await db.eval(`
- if redis.call('EXISTS',KEYS[1])==1 then return 0 end
- if tonumber(redis.call('GET',KEYS[2]) or 0)>=36 then return -1 end
- redis.call('SET',KEYS[1],ARGV[1])
- redis.call('INCR',KEYS[2])
- return 1`,[key+":reserved",tag+"count"],[hash]);
- if(Number(reserved)!==1)throw Error("fase reservada ou limite "+name+" J"+g);
- await db.set(key+":input",{body,hash},{nx:true,ex:year});
+ // Call 13 was the only incomplete response prior to diagnostic logging.
+ // Require the original request, unchanged except for its output allowance.
+ const j7=g===7&&name==="analyst";
+ const original=j7?await db.get<{body:string;hash:string}>(key+":input"):null;
+ if(j7&&(!original||digest(original.body)!==original.hash||
+    original.body.replace('"max_completion_tokens":8100','"max_completion_tokens":15500')!==body))
+   throw Error("pedido original não coincide J7");
+ const reserved=Number(await db.eval(`
+ local count=tonumber(redis.call('GET',KEYS[2]) or 0)
+ if count>=tonumber(ARGV[2]) then return -1 end
+ if redis.call('EXISTS',KEYS[3])==1 then return 0 end
+ if redis.call('EXISTS',KEYS[1])==1 then
+   local retry=redis.call('GET',KEYS[4])
+   local initial=ARGV[3]~='' and count==13 and redis.call('GET',KEYS[1])==ARGV[3]
+   if not initial and retry~=ARGV[1] then return 0 end
+   redis.call('DEL',KEYS[4])
+   redis.call('INCR',KEYS[5])
+ else
+   redis.call('SET',KEYS[1],ARGV[1])
+ end
+ return redis.call('INCR',KEYS[2])`,[key+":reserved",tag+"count",key,key+":incomplete",tag+"replacements"],[hash,cap,original?.hash??""]));
+ if(!(reserved>0))throw Error("fase reservada ou limite "+name+" J"+g);
+ await db.set(key+":input:"+reserved,{body,hash},{nx:true,ex:year});
  const response=await fetch("https://api.openai.com/v1/chat/completions",{
-   method:"POST",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(103000),
+   method:"POST",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(128000),
    headers:{Authorization:"Bearer "+process.env.OPENAI_API_KEY,"Content-Type":"application/json"},body});
  if(!response.ok)throw Error("API "+response.status+" "+name+" J"+g);
  const reply=await response.json();
- if(reply.choices?.[0]?.finish_reason!=="stop"||reply.choices[0].message?.refusal)throw Error("resposta incompleta "+name+" J"+g);
+ const reason=reply.choices?.[0]?.finish_reason;
+ if(reason!=="stop"||reply.choices[0].message?.refusal){
+   await db.set(key+":outcome:"+reserved,{reason:reason??"missing",tokens:reply.usage?.total_tokens??0},{nx:true,ex:year});
+   if(reason==="length")await db.set(key+":incomplete",hash,{nx:true,ex:86400});
+   throw Error("resposta incompleta "+name+" J"+g+" "+String(reason).slice(0,20));
+ }
  const answer=JSON.parse(reply.choices[0].message.content) as Record<Format,T>;
  if(!/^gpt-6-luna($|-)/i.test(String(reply.model)))throw Error("modelo diferente J"+g);
  const output={answer,model:String(reply.model),tokens:reply.usage?.total_tokens??0,hash};
@@ -283,7 +305,8 @@ export async function duelResults(){
  const paired=current.map(r=>({...r,points:r.paired}));
  const {proposals,diverged:rawChange,...checks}=await verify(current,[old,oldModel,paired]);
  const complete=current.length===18;
- const closed=complete&&count===36&&await refresh18([current[17],old[17]],
+ const replacements=Number(await db.get<number>(tag+"replacements")??0);
+ const closed=complete&&Number(count)===36+replacements&&Number(count)<=cap&&await refresh18([current[17],old[17]],
    [current[17].points,current[17].math,current[17].paired,proposals[17],old[17].points,old[17].math].flat()).catch(()=>false);
  const diverged=current.find(r=>r.rawStateChanged)?.g||rawChange;
  const totals=(a:{points:Score[]}[])=>formats.map((_,j)=>a.reduce((n,r)=>n+r.points[j].pts,0));
@@ -293,7 +316,7 @@ export async function duelResults(){
    sorted(r.points[j].line.xi).join()!==sorted(old[i].points[j].line.xi).join()||
    r.points[j].line.bench.join()!==old[i].points[j].line.bench.join()||
    r.points[j].line.captain!==old[i].points[j].line.captain||r.points[j].line.vice!==old[i].points[j].line.vice).length);
- return {version:"strategy-27",models:[...new Set(current.flatMap(x=>x.models))],leagueCoverage:0,complete,completed:current.length,calls:Number(count??0),...checks,closed,
+ return {version:"strategy-27",models:[...new Set(current.flatMap(x=>x.models))],leagueCoverage:0,complete,completed:current.length,calls:Number(count??0),replacements,cap,...checks,closed,
    real:current.reduce((n,r)=>n+r.real,0),previousAI:totals(old),previousModel:totals(oldModel),
    raw:formats.map((_,j)=>j===1&&diverged&&diverged<current.length?null:proposals.reduce((n,x)=>n+x[j].pts,0)),
    diverged,proposalChecks:proposals.length*3,paired:totals(paired),changed:changes,

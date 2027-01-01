@@ -1,6 +1,6 @@
 import {after} from "next/server";
 import {createHash,randomUUID} from "node:crypto";
-import {duelPreflight,duelRound,publishedDuel,tag} from "@/lib/trial27";
+import {duelPreflight,duelRound,duelResults,publishedDuel,tag,cap} from "@/lib/trial27";
 import {getRedis} from "@/lib/kv";
 import {unlockReview} from "@/lib/liveReview";
 import {errorText} from "@/lib/duelJob";
@@ -58,8 +58,8 @@ export async function GET(req:Request){
      if(q.has("preflight"))return response(await duelPreflight());
      const [active,progress,calls,complete]=await Promise.all([
        db.exists(job),db.get(status),db.get<number>(tag+"count"),db.exists(scorecard)]);
-     if(q.has("result")&&complete){
-       const result=await db.get<Report>(scorecard);
+     if(q.has("result")&&(complete||!active)){
+       const result=complete?await db.get<Report>(scorecard):await duelResults();
        if(!result)return response({error:"relatório em falta"});
        const {rounds,...totals}=result;
        const week=Number(q.get("week"));
@@ -70,7 +70,7 @@ export async function GET(req:Request){
           minutes:r.minutes,estimated:r.estimated,press:r.press,elite:r.elite,signals:r.predictedXIs,
           adjustments:r.adjustments,custom:r.custom,invalid:r.invalidSwaps,ties:r.ties,status:r.status}))});
      }
-     return response({active:!!active,progress,calls:Number(calls??0),complete:!!complete});
+     return response({active:!!active,progress,calls:Number(calls??0),cap,complete:!!complete});
    }catch(e){return response({error:errorText(e)})}
  }
  if(!process.env.OPENAI_API_KEY||req.headers.has("next-router-prefetch")||req.headers.has("purpose")||
@@ -81,13 +81,16 @@ export async function GET(req:Request){
  after(async()=>{
    let next=0;
    try{
-     const stop=Date.now()+57000;
      const c=await duelPreflight();
      if(!c.ready||c.missingPress.length||c.missingCohort.length)throw Error("Faltam referências ou configuração");
-     for(next=c.completed+1;next<=18&&Date.now()<stop&&open();next++){
+     next=c.completed+1;
+     if(next<=18&&open()){
+       const cached=await db.exists(tag+next+":analyst",tag+next+":judge");
+       if(c.calls+2-cached>cap)throw Error("limite para jornada completa");
        await db.set(status,{current:next,completed:next-1},{ex:86400});
        const row=await duelRound(next);
        await db.set(status,{completed:next,ai:row.ai,model:row.model},{ex:86400});
+       next++;
      }
      if(next===19&&!await publishedDuel())throw Error("Verificação final pendente");
    }catch(e){await db.set(status,{failed:next,error:errorText(e)},{ex:86400})}
