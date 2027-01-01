@@ -238,3 +238,15 @@ test("o acesso pessoal para perguntas funciona em janelas isoladas sem dar poder
  assert.equal(await verifyDirect(db,id,scope),undefined);
  assert.equal(await verifyDirect(db,other,scope),other);
 });
+
+import {findPlayers} from "../lib/askPlayers";
+test("uma pergunta de banco distingue o nome FPL de um apelido apenas civil",()=>{
+ const a={id:1,name:"Silva",full:"Alex Silva",club:"BOU",owned:false,price:5,pos:2};
+ const b={...a,id:2,name:"Emersonn",full:"Emersonn Silva",club:"IPS"};
+ const q="Porque comprar Silva se fica no banco? E se esperar?";
+ assert.deepEqual(findPlayers(q,[a,b]),{ids:[1],ambiguous:[]});
+ assert.deepEqual(findPlayers(q,[a,b],[2]).ids,[2]);
+ assert.equal(findPlayers("Silva?",[a,b]).ambiguous.length,1);
+ assert.equal(findPlayers(q,[a,{...b,name:"B.Silva"}]).ambiguous.length,1);
+ assert.deepEqual(findPlayers("Comprar Silva do Ipswich para o banco?",[a,b]).ids,[2]);
+});

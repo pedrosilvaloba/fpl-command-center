@@ -109,6 +109,13 @@ export function findPlayers(text:string,players:AskPlayer[],selected:number[]=[]
       }
       const candidates=club.length?club:group;
       const explicit=candidates.filter(p=>chosen.includes(p.id));
+      // A repeated bench prompt can refer to an earlier recommendation.
+      // Prefer the sole exact FPL display name over an unrelated legal
+      // surname. Do not guess if two actual short names share that surname.
+      const display=candidates.filter(p=>fold(p.name)===key);
+      if(!chosen.length&&!club.length&&n===1&&display.length===1&&
+         /\bbanco\b/i.test(text)&&/(?:comprar|contratar|trazer|suger|recomend|propost|plano)/i.test(text)&&
+         candidates.every(p=>p.id===display[0].id||!words(p.name).includes(key)))explicit.push(display[0]);
       for(const p of group)specified.add(p.id);
       if(candidates.length===1)found.add(candidates[0].id);
       else if(explicit.length)for(const p of explicit)found.add(p.id);
